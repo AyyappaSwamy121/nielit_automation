@@ -377,17 +377,21 @@
     if (unloading) return;
   }
 
-  async function waitForPageSettled(maxWaitMs = 12000, doneCondition = null) {
-    const deadline = Date.now() + maxWaitMs;
+  async function waitForPageSettled(maxWaitMs = 12000, doneCondition = null, minWaitMs = 0) {
+    const startedAt = Date.now();
+    const deadline = startedAt + maxWaitMs;
     while (Date.now() < deadline) {
       if (unloading) return 'reloading';
-      if (doneCondition && doneCondition()) return 'ready';
+      if (doneCondition && Date.now() - startedAt >= minWaitMs && doneCondition()) return 'ready';
       await sleep(100);
     }
     return unloading ? 'reloading' : 'ready';
   }
 
   const { mapping = {}, data = {}, files = {} } = run.payload;
+  const mappingEntries = Array.isArray(run.mappingList) && run.mappingList.length
+    ? run.mappingList.map((item) => [item.field, item.spec])
+    : Object.entries(mapping);
   const completedSet = new Set(run.completedFields || []);
   const uploadedSet = new Set(run.uploadedFiles || []);
   const force = Boolean(run.force);
@@ -413,7 +417,7 @@
     });
   }
 
-  function ensureSalutationFromGender() {
+  async function ensureSalutationFromGender() {
     const genderStr = String(data.gender || '').trim().toLowerCase();
     const salTarget = { male: 'mr.', female: 'ms.', transgender: 'others' }[genderStr];
     const salEl = document.querySelector('#ddlSalutaionName');
@@ -422,8 +426,15 @@
       if (curSal.startsWith('--')) {
         const mOpt = Array.from(salEl.options).find((o) => o.text.split('/')[0].trim().toLowerCase() === salTarget);
         if (mOpt) {
+          const hasSalPostback = (salEl.getAttribute('onchange') || '').includes('__doPostBack');
           salEl.value = mOpt.value;
           dispatchFieldEvents(salEl);
+          if (hasSalPostback) {
+            const st = await waitForPageSettled(3500, () => !salEl.isConnected, 250);
+            if (st === 'reloading') {
+              window.__nielitAbortedForReload = true;
+            }
+          }
         }
       }
     }
@@ -545,9 +556,9 @@
         await reportProgress([field], [field]);
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
-        // Wait for ASP.NET full-document upload postback (#UploadPhoto/#UploadSignature/#UploadThumb)
+        // Wait for ASP.NET full-document or UpdatePanel upload postback (#ImgUpload*)
         // so consecutive uploads never collide on server __VIEWSTATE.
-        const postState = await waitForPageSettled(12000);
+        const postState = await waitForPageSettled(8000, () => !el.isConnected, 300);
         if (postState === 'reloading') {
           window.__nielitAbortedForReload = true;
           return;
@@ -589,25 +600,19 @@
             return;
           }
         } else if (isFullReloadSelect) {
-          // Never exit early unless the postback is complete or a visible Alert modal appeared
-          const postState = await waitForPageSettled(12000, () => {
-            if (!spec.dismiss_modal) return false;
-            const cBtn = document.querySelector('#CancleBtn');
-            const pPanel = document.querySelector('#PopUpPanel');
-            return Boolean((cBtn && isVisible(cBtn)) || (pPanel && isVisible(pPanel)));
-          });
+          // Wait cleanly for either page reload, UpdatePanel replacement, or Alert modal
+          const waitBudget = spec.dismiss_modal ? 8000 : 4000;
+          const postState = await waitForPageSettled(waitBudget, () => {
+            if (spec.dismiss_modal) {
+              const cBtn = document.querySelector('#CancleBtn');
+              const pPanel = document.querySelector('#PopUpPanel');
+              if ((cBtn && isVisible(cBtn)) || (pPanel && isVisible(pPanel))) return true;
+            }
+            return !el.isConnected;
+          }, 300);
           if (postState === 'reloading') {
             window.__nielitAbortedForReload = true;
             return;
-          }
-          // Wait an extra beat if modal did not unload the page yet
-          if (spec.dismiss_modal) {
-            const cBtn = document.querySelector('#CancleBtn');
-            const pPanel = document.querySelector('#PopUpPanel');
-            if (!(cBtn && isVisible(cBtn)) && !(pPanel && isVisible(pPanel))) {
-              window.__nielitAbortedForReload = true;
-              return;
-            }
           }
         } else if (hasPostback) {
           await sleep(150);
@@ -682,12 +687,24 @@
       pending.push(`${field}: existing value differs; retained`);
       return;
     }
-    if (force || cur.trim() !== String(value).trim()) {
-      el.value = String(value);
-      dispatchFieldEvents(el);
-    }
     completedSet.add(field);
     completedNow.push(field);
+    const hasInputPostback = (el.getAttribute('onchange') || '').includes('__doPostBack');
+    if (force || cur.trim() !== String(value).trim()) {
+      if (hasInputPostback) {
+        await reportProgress([field], []);
+      }
+      el.value = String(value);
+      dispatchFieldEvents(el);
+      if (hasInputPostback) {
+        const postState = await waitForPageSettled(4000, () => !el.isConnected, 250);
+        if (postState === 'reloading') {
+          window.__nielitAbortedForReload = true;
+          return;
+        }
+        return;
+      }
+    }
     await reportProgress([field], []);
   }
 
@@ -715,10 +732,10 @@
     return Boolean(curVal && curVal === String(val).trim());
   }
 
-  for (const [field, spec] of Object.entries(mapping)) {
+  for (const [field, spec] of mappingEntries) {
     if (window.__nielitAbortedForReload || unloading) return;
     let val = spec.type === 'file' ? files[field] : data[field];
-    if (val === undefined && spec.type === 'checkbox' && spec.default_checked) {
+    if ((val === undefined || val === null || val === '') && spec.type === 'checkbox' && spec.default_checked) {
       val = true;
     }
     if (!val) continue;
@@ -729,12 +746,13 @@
       completedNow.push(field);
       continue;
     }
-    if (!force && completedSet.has(field) && isAlreadyPopulatedInDom(field, spec, val)) {
+    if (completedSet.has(field) && isAlreadyPopulatedInDom(field, spec, val)) {
       completedNow.push(field);
       continue;
     }
     if (field === 'name') {
-      ensureSalutationFromGender();
+      await ensureSalutationFromGender();
+      if (window.__nielitAbortedForReload || unloading) return;
     }
     if (isBatchableTextSpec(spec)) {
       batchQueue.push({ field, spec, val });

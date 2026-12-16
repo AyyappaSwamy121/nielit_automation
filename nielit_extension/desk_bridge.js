@@ -5,9 +5,9 @@
   if (!isDesk) return;
 
   document.documentElement.dataset.nielitExtReady = '1';
-  document.documentElement.dataset.nielitExtVersion = '1.0.1';
-  window.dispatchEvent(new CustomEvent('nielit-ext-ready', { detail: { version: '1.0.1' } }));
-  window.postMessage({ source: 'NIELIT_EXT', type: 'EXT_READY', version: '1.0.1' }, window.location.origin);
+  document.documentElement.dataset.nielitExtVersion = '1.0.2';
+  window.dispatchEvent(new CustomEvent('nielit-ext-ready', { detail: { version: '1.0.2' } }));
+  window.postMessage({ source: 'NIELIT_EXT', type: 'EXT_READY', version: '1.0.2' }, window.location.origin);
 
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;

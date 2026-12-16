@@ -2355,6 +2355,24 @@ class ChromeExtensionBridgeTests(TestCase):
         self.assertIn('waitForPageSettled', filler_src)
         self.assertIn('isAlreadyPopulatedInDom', filler_src)
 
+    def test_extension_preserves_mapping_order_and_input_postback_guards(self):
+        ext_dir = settings.BASE_DIR / 'nielit_extension'
+        bg_src = (ext_dir / 'background.js').read_text(encoding='utf-8')
+        filler_src = (ext_dir / 'portal_filler.js').read_text(encoding='utf-8')
+
+        self.assertIn('const mappingList = Object.entries(p.mapping || {})', bg_src)
+        self.assertIn('mappingList,', bg_src)
+        self.assertIn('Array.isArray(run.mappingList)', filler_src)
+        self.assertIn('for (const [field, spec] of mappingEntries)', filler_src)
+        self.assertIn('hasInputPostback', filler_src)
+        self.assertIn('!el.isConnected', filler_src)
+        self.assertIn("val === null || val === ''", filler_src)
+        # Never falsely abort for reload if dismiss_modal select settled without unloading
+        self.assertNotIn(
+            'if (!(cBtn && isVisible(cBtn)) && !(pPanel && isVisible(pPanel))) {\n              window.__nielitAbortedForReload = true;',
+            filler_src,
+        )
+
 
 
 

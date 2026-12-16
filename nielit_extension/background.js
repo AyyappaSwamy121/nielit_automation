@@ -60,12 +60,21 @@ async function ensureRightPortalWindow(state, portalUrl, rightBounds) {
     return await tabExists(existing.id);
   }
 
-  const createdWin = await chrome.windows.create({
-    url: portalUrl,
-    ...rightBounds,
-    focused: true,
-    type: 'normal',
-  });
+  let createdWin;
+  try {
+    createdWin = await chrome.windows.create({
+      url: portalUrl,
+      ...rightBounds,
+      focused: true,
+      type: 'normal',
+    });
+  } catch {
+    createdWin = await chrome.windows.create({
+      url: portalUrl,
+      focused: true,
+      type: 'normal',
+    });
+  }
   const tab = createdWin.tabs && createdWin.tabs[0];
   state.portalWindowId = createdWin.id;
   state.portalTabId = tab ? tab.id : null;
@@ -136,10 +145,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           Number(state.activeRun.candidateId) === Number(p.candidate_id) &&
           !msg.force;
 
+        const mappingList = Object.entries(p.mapping || {}).map(([field, spec]) => ({
+          field,
+          spec,
+        }));
+
         state.activeRun = {
           runId,
           candidateId: p.candidate_id,
           payload: p,
+          mappingList,
           force: Boolean(msg.force),
           completedFields: sameCandidate ? state.activeRun.completedFields || [] : [],
           uploadedFiles: sameCandidate ? state.activeRun.uploadedFiles || [] : [],
