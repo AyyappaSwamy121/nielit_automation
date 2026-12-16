@@ -12,7 +12,7 @@ def _configure_sqlite_connection(sender, connection, **kwargs):
     with connection.cursor() as cursor:
         cursor.execute('PRAGMA journal_mode=WAL;')
         cursor.execute('PRAGMA synchronous=NORMAL;')
-        cursor.execute('PRAGMA busy_timeout=20000;')
+        cursor.execute('PRAGMA busy_timeout=30000;')
 
 
 class RegistrationConfig(AppConfig):

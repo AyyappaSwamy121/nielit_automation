@@ -72,7 +72,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'registration',
+    'registration.apps.RegistrationConfig',
 ]
 
 MIDDLEWARE = [
@@ -122,12 +122,12 @@ def _database_config():
         return {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': sqlite_path,
-            'OPTIONS': {'timeout': 20},
+            'OPTIONS': {'timeout': 30},
         }
     return {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': DATA_DIR / 'db.sqlite3',
-        'OPTIONS': {'timeout': 20},
+        'OPTIONS': {'timeout': 30},
     }
 
 
