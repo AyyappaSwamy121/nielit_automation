@@ -2110,3 +2110,72 @@ class DeploymentReadinessTests(TestCase):
                     self.assertTrue(str(fpath).startswith(str(fresh_media / 'portal_cache' / f'c_{applicant.pk}')))
 
 
+class ImporterLockSafetyTests(TransactionTestCase):
+    @patch('registration.importer.sync_candidate_drive_documents')
+    def test_import_batch_syncs_outside_atomic_and_defers_bulk(self, mock_sync):
+        from django.core.files.base import ContentFile
+        from django.db import connection
+        from .importer import import_batch
+
+        in_atomic_when_syncing = []
+
+        def check_sync(applicant, *args, **kwargs):
+            in_atomic_when_syncing.append(connection.in_atomic_block)
+            return {'synced': [], 'cached': [], 'errors': {}, 'files': {}}
+
+        mock_sync.side_effect = check_sync
+
+        headers = [
+            'Applicant Full Name', "Father's Name", "Mother's Name", 'Gender', 'Date of Birth',
+            'Category', 'Religion', 'Applicant Mobile Number',
+            'Email Id', 'Complete Address', 'State', 'District', 'Pincode',
+            'Applicant Aadhar Card Number', 'Applicant Apaar  ID(ABC ID)',
+            'Applying Qualification', 'Name of Educational Institution', 'Name of the program opting',
+            'Passport Size Photo', 'Signature', 'Left Thumb impression',
+        ]
+
+        def make_wb(row_count, seed):
+            wb = Workbook()
+            ws = wb.active
+            ws.title = 'Applicants'
+            ws.append(headers)
+            for idx in range(row_count):
+                aadhaar = f'2{seed}{idx:010d}'[:12]
+                apaar = f'1{seed}{idx:010d}'[:12]
+                ws.append([
+                    f'Student {seed}_{idx}', 'Father Name', 'Mother Name', 'Female', '2004-05-10',
+                    'General', 'Hinduism', '9876543210',
+                    f's{seed}_{idx}@example.com', 'House 12 Main Road', 'Andhra Pradesh', 'Kakinada', '533437',
+                    aadhaar, apaar,
+                    '12th or equivalent', 'Pragati University', 'AIDA',
+                    f'https://drive.google.com/open?id=1Photo{seed}{idx:04d}',
+                    f'https://drive.google.com/open?id=2Sign{seed}{idx:04d}',
+                    f'https://drive.google.com/open?id=3Thumb{seed}{idx:04d}',
+                ])
+            buf = BytesIO()
+            wb.save(buf)
+            return buf.getvalue()
+
+        with TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            # 1. Small batch (2 rows): sync runs outside transaction.atomic() so SQLite lock is already released
+            small_batch = ImportBatch.objects.create(
+                filename='small.xlsx',
+                workbook=ContentFile(make_wb(2, 1), name='small.xlsx'),
+            )
+            rep_small = import_batch(small_batch, 'Applicants')
+            self.assertEqual(rep_small['imported'], 2)
+            self.assertEqual(mock_sync.call_count, 2)
+            self.assertEqual(in_atomic_when_syncing, [False, False])
+
+            # 2. Bulk batch (12 rows): commits DB immediately and defers Drive downloads to detail pre-warm
+            mock_sync.reset_mock()
+            bulk_batch = ImportBatch.objects.create(
+                filename='bulk.xlsx',
+                workbook=ContentFile(make_wb(12, 2), name='bulk.xlsx'),
+            )
+            rep_bulk = import_batch(bulk_batch, 'Applicants')
+            self.assertEqual(rep_bulk['imported'], 12)
+            mock_sync.assert_not_called()
+
+
+
