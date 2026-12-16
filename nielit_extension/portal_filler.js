@@ -1,5 +1,11 @@
 (async function () {
-  if (!/^https:\/\/([a-z0-9-]+\.)*nielit\.(gov\.in|in)$/i.test(window.location.hostname)) {
+  if (
+    window.location.protocol !== 'https:' ||
+    !/^([a-z0-9-]+\.)*nielit\.(gov\.in|in)$/i.test(window.location.hostname)
+  ) {
+    return;
+  }
+  if (/ImportantNotification/i.test(window.location.href)) {
     return;
   }
 
@@ -150,9 +156,31 @@
     return false;
   }
 
+  function querySelectorSafe(sel) {
+    if (!sel || typeof sel !== 'string') return [];
+    const htMatch = sel.match(/^([a-zA-Z0-9*._#\[\]='"-]*):has-text\((['"])(.+?)\2\)$/);
+    if (htMatch) {
+      const baseSel = htMatch[1] || '*';
+      const needle = htMatch[3].trim().toLowerCase();
+      try {
+        return Array.from(document.querySelectorAll(baseSel)).filter((el) => {
+          const txt = (el.innerText || el.value || '').trim().toLowerCase();
+          return txt.includes(needle);
+        });
+      } catch {
+        return [];
+      }
+    }
+    try {
+      return Array.from(document.querySelectorAll(sel));
+    } catch {
+      return [];
+    }
+  }
+
   function findElementBySpec(spec) {
     if (spec.selector) {
-      const list = Array.from(document.querySelectorAll(spec.selector));
+      const list = querySelectorSafe(spec.selector);
       const allowHidden = spec.type === 'file';
       const filtered = list.filter((e) => !e.disabled && (allowHidden || isVisible(e)));
       if (filtered.length > 0) return filtered;
@@ -189,13 +217,13 @@
   }
 
   function findByTextMatch(selectors, regex) {
-    for (const sel of selectors) {
-      for (const el of document.querySelectorAll(sel)) {
+    for (const sel of selectors || []) {
+      for (const el of querySelectorSafe(sel)) {
         if (isVisible(el) && !el.disabled) return el;
       }
     }
     if (regex) {
-      for (const el of document.querySelectorAll('a, button, input[type="button"], input[type="submit"]')) {
+      for (const el of document.querySelectorAll('a, button, input[type="button"], input[type="submit"], [role="button"]')) {
         const txt = (el.innerText || el.value || '').trim();
         if (isVisible(el) && !el.disabled && regex.test(txt)) return el;
       }
@@ -210,22 +238,31 @@
   const isFormFrame = Boolean(document.querySelector('#DdlAccState'));
   const isTopWindow = window === window.top;
 
-  // Handle landing & static-URL prerequisites in top frame when form isn't rendered yet
+  // Hide notification banner in top frame if visible
+  if (isTopWindow) {
+    const notif = document.getElementById('showimage');
+    if (notif && isVisible(notif)) notif.style.display = 'none';
+  }
+
+  // Handle landing & static-URL prerequisites in top frame OR child iframes (Home.aspx, allCourses.aspx, RulesForOnlineRegistration.aspx)
   if (!isFormFrame) {
-    if (!isTopWindow) return;
     if (window.__nielitPrereqRunning === run.runId) return;
     window.__nielitPrereqRunning = run.runId;
     try {
       const prereqs = run.payload.prerequisites || {};
+      const courseNeedle = String(prereqs.course_text || 'AI Development Associate').trim();
+      const courseRegex = new RegExp(courseNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       const doneSteps = new Set();
       const deadline = Date.now() + 20000;
       while (Date.now() < deadline) {
         const curState = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_RUN' });
         if (!curState?.activeRun || curState.activeRun.done || curState.activeRun.runId !== run.runId) return;
-        if (document.querySelector(prereqs.form_anchor_selector || '#DdlAccState')) return;
+        if (document.querySelector(prereqs.form_anchor_selector || '#DdlAccState')) break;
 
-        const notif = document.getElementById('showimage');
-        if (notif && isVisible(notif)) notif.style.display = 'none';
+        if (isTopWindow) {
+          const notif = document.getElementById('showimage');
+          if (notif && isVisible(notif)) notif.style.display = 'none';
+        }
 
         const bodyLower = (document.body?.innerText || '').toLowerCase();
         if (bodyLower.includes('registration successful') || bodyLower.includes('print application')) {
@@ -249,11 +286,11 @@
         }
 
         if (!doneSteps.has('course')) {
-          const courseEl = findByTextMatch(prereqs.course_selectors || ['a', 'select#DDLRegForCourse'], /ai development associate/i);
+          const courseEl = findByTextMatch(prereqs.course_selectors || [], courseRegex);
           if (courseEl) {
             doneSteps.add('course');
             if (courseEl.tagName.toLowerCase() === 'select') {
-              const opt = matchSelectOption(courseEl, prereqs.course_text || 'AI Development Associate', 'course');
+              const opt = matchSelectOption(courseEl, courseNeedle, 'course');
               if (opt) {
                 courseEl.value = opt.value;
                 dispatchFieldEvents(courseEl);
@@ -278,12 +315,18 @@
           }
         }
 
+        // If top window only wraps iframes and holds none of the interactive buttons, exit cleanly;
+        // child frame instances handle their own buttons.
+        if (isTopWindow && document.querySelector('iframe')) {
+          return;
+        }
+
         await sleep(150);
       }
     } finally {
       window.__nielitPrereqRunning = null;
     }
-    return;
+    if (!document.querySelector('#DdlAccState')) return;
   }
 
   // Inside registration form frame (#DdlAccState present)
@@ -379,6 +422,18 @@
   async function fillSingle(field, spec, value) {
     const matches = findElementBySpec(spec);
     if (!matches.length) {
+      if (spec.selector) {
+        const disabledMatch = querySelectorSafe(spec.selector).find((e) => e.disabled && isVisible(e) && e.tagName.toLowerCase() === 'select');
+        if (disabledMatch && matchSelectOption(disabledMatch, value, field)) {
+          const curDisabledText = disabledMatch.options[disabledMatch.selectedIndex]?.text?.trim() || '';
+          if (curDisabledText && !curDisabledText.startsWith('--')) {
+            completedSet.add(field);
+            completedNow.push(field);
+            await reportProgress([field], []);
+            return;
+          }
+        }
+      }
       pending.push(`${field}: not uniquely visible`);
       return;
     }

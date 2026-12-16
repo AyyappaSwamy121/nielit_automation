@@ -2323,6 +2323,22 @@ class ChromeExtensionBridgeTests(TestCase):
             self.assertEqual(applicant.status, 'Failed')
             self.assertTrue(Activity.objects.filter(applicant=applicant, event='Portal automation failed').exists())
 
+    def test_extension_scripts_safe_iframe_and_selectors(self):
+        ext_dir = settings.BASE_DIR / 'nielit_extension'
+        filler_src = (ext_dir / 'portal_filler.js').read_text(encoding='utf-8')
+        bg_src = (ext_dir / 'background.js').read_text(encoding='utf-8')
+
+        # Hostname check must never include 'https://' against window.location.hostname
+        self.assertNotIn(r'/^https:\/\/([a-z0-9-]+\.)*nielit', filler_src)
+        self.assertIn('window.location.protocol !== \'https:\'', filler_src)
+        # Child iframes (Home.aspx, allCourses.aspx, RulesForOnlineRegistration.aspx) must run prerequisites
+        self.assertNotIn('if (!isTopWindow) return;', filler_src)
+        # Safe selector translation for Playwright :has-text() pseudo-selectors
+        self.assertIn('querySelectorSafe', filler_src)
+        self.assertIn('chrome.webNavigation.onCompleted', bg_src)
+        self.assertIn('chrome.tabs.onUpdated', bg_src)
+
+
 
 
 

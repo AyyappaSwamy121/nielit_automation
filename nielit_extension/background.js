@@ -216,7 +216,19 @@ chrome.webNavigation.onCompleted.addListener((details) => {
     if (!state.activeRun || state.activeRun.done) return;
     if (details.tabId !== state.portalTabId) return;
     if (!details.url || !details.url.startsWith('https://')) return;
-    scheduleReinject(details.tabId, 160);
+    if (details.url.includes('ImportantNotification')) return;
+    scheduleReinject(details.tabId, 180);
+  })();
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete') return;
+  (async () => {
+    const state = await loadState();
+    if (!state.activeRun || state.activeRun.done) return;
+    if (tabId !== state.portalTabId) return;
+    if (!tab?.url || !tab.url.startsWith('https://')) return;
+    scheduleReinject(tabId, 200);
   })();
 });
 
