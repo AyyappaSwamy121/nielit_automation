@@ -2484,3 +2484,145 @@ Traceback (most recent call last):
     raise DisallowedHost(msg)
 django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
 2026-12-16 12:23:33,846 [WARNING] django.server: "GET /home/courses?language=all&level=intermediate&category=scm&price=free HTTP/1.1" 400 143
+2026-12-16 12:24:19,495 [ERROR] django.security.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+Traceback (most recent call last):
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/utils/deprecation.py", line 119, in __call__
+    response = self.process_request(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/middleware/common.py", line 48, in process_request
+    host = request.get_host()
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/http/request.py", line 203, in get_host
+    raise DisallowedHost(msg)
+django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+2026-12-16 12:24:19,496 [WARNING] django.server: "GET /home/courses?level=all&language=english&category=agri-management&rating=3 HTTP/1.1" 400 143
+2026-12-16 12:26:11,434 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:26:11,698 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:26:11,974 [INFO] django.server: "GET /static/desk.css HTTP/1.1" 200 1471
+2026-12-16 12:26:12,261 [WARNING] django.request: Not Found: /favicon.ico
+2026-12-16 12:26:12,262 [WARNING] django.server: "GET /favicon.ico HTTP/1.1" 404 179
+2026-12-16 12:27:48,924 [ERROR] django.security.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+Traceback (most recent call last):
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/utils/deprecation.py", line 119, in __call__
+    response = self.process_request(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/middleware/common.py", line 48, in process_request
+    host = request.get_host()
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/http/request.py", line 203, in get_host
+    raise DisallowedHost(msg)
+django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+2026-12-16 12:27:48,928 [WARNING] django.server: "GET /home/courses?language=all&category=mern-stack&level=all&price=all HTTP/1.1" 400 143
+2026-12-16 12:28:01,711 [ERROR] django.security.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+Traceback (most recent call last):
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/utils/deprecation.py", line 119, in __call__
+    response = self.process_request(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/middleware/common.py", line 48, in process_request
+    host = request.get_host()
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/http/request.py", line 203, in get_host
+    raise DisallowedHost(msg)
+django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+2026-12-16 12:28:01,713 [WARNING] django.server: "GET /home/courses?language=english&price=all&category=agriculture&level=advanced HTTP/1.1" 400 143
+2026-12-16 12:29:56,324 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:29:56,477 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:30:39,430 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:30:40,130 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:30:40,735 [INFO] django.server: "GET /static/desk.css HTTP/1.1" 200 1471
+2026-12-16 12:30:41,559 [WARNING] django.request: Not Found: /favicon.ico
+2026-12-16 12:30:41,560 [WARNING] django.server: "GET /favicon.ico HTTP/1.1" 404 179
+2026-12-16 12:32:41,589 [ERROR] django.security.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+Traceback (most recent call last):
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/utils/deprecation.py", line 119, in __call__
+    response = self.process_request(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/middleware/common.py", line 48, in process_request
+    host = request.get_host()
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/http/request.py", line 203, in get_host
+    raise DisallowedHost(msg)
+django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+2026-12-16 12:32:41,593 [WARNING] django.server: "GET /home/courses?level=intermediate&price=free&category=data-structures-and-algorithms&rating=all&language=english HTTP/1.1" 400 143
+2026-12-16 12:33:02,332 [WARNING] django.request: Not Found: /owa/auth/errorFE.aspx
+2026-12-16 12:33:02,335 [WARNING] django.server: "GET /owa/auth/errorFE.aspx?httpCode=500 HTTP/1.1" 404 179
+2026-12-16 12:33:03,033 [WARNING] django.request: Not Found: /ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application
+2026-12-16 12:33:03,034 [WARNING] django.server: "GET /ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application HTTP/1.1" 404 179
+2026-12-16 12:33:03,663 [WARNING] django.request: Not Found: /owa/auth/logon.aspx
+2026-12-16 12:33:03,664 [WARNING] django.server: "GET /owa/auth/logon.aspx HTTP/1.1" 404 179
+2026-12-16 12:33:10,488 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:33:11,304 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:33:22,482 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:33:23,201 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:33:32,356 [WARNING] django.request: Not Found: /v1/statement
+2026-12-16 12:33:32,358 [WARNING] django.server: "POST /v1/statement HTTP/1.1" 404 179
+2026-12-16 12:33:36,355 [WARNING] django.request: Not Found: /dana-na/nc/nc_gina_ver.txt
+2026-12-16 12:33:36,355 [WARNING] django.server: "GET /dana-na/nc/nc_gina_ver.txt HTTP/1.1" 404 179
+2026-12-16 12:33:36,795 [WARNING] django.request: Not Found: /dana-cached/hc/HostCheckerInstaller.osx
+2026-12-16 12:33:36,797 [WARNING] django.server: "GET /dana-cached/hc/HostCheckerInstaller.osx HTTP/1.1" 404 179
+2026-12-16 12:33:37,258 [WARNING] django.request: Not Found: /dana-na/auth/url_default/welcome.cgi
+2026-12-16 12:33:37,259 [WARNING] django.server: "GET /dana-na/auth/url_default/welcome.cgi HTTP/1.1" 404 179
+2026-12-16 12:33:41,964 [WARNING] django.request: Not Found: /RDWeb
+2026-12-16 12:33:41,965 [WARNING] django.server: "GET /RDWeb HTTP/1.1" 404 179
+2026-12-16 12:33:42,738 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:33:43,522 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:33:44,312 [WARNING] django.request: Not Found: /Remote
+2026-12-16 12:33:44,313 [WARNING] django.server: "GET /Remote HTTP/1.1" 404 179
+2026-12-16 12:33:45,118 [WARNING] django.request: Not Found: /RDWeb/Pages/en-US/login.aspx
+2026-12-16 12:33:45,119 [WARNING] django.server: "GET /RDWeb/Pages/en-US/login.aspx HTTP/1.1" 404 179
+2026-12-16 12:33:46,365 [WARNING] django.request: Not Found: /wsman
+2026-12-16 12:33:46,366 [WARNING] django.server: "POST /wsman HTTP/1.1" 404 179
+2026-12-16 12:33:57,182 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:33:57,893 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:33:58,557 [WARNING] django.request: Not Found: /_layouts/15/error.aspx
+2026-12-16 12:33:58,558 [WARNING] django.server: "GET /_layouts/15/error.aspx HTTP/1.1" 404 179
+2026-12-16 12:34:01,011 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:34:01,686 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:34:02,320 [WARNING] django.request: Not Found: /auth.html
+2026-12-16 12:34:02,321 [WARNING] django.server: "GET /auth.html HTTP/1.1" 404 179
+2026-12-16 12:34:02,961 [WARNING] django.request: Not Found: /auth1.html
+2026-12-16 12:34:02,961 [WARNING] django.server: "GET /auth1.html HTTP/1.1" 404 179
+2026-12-16 12:34:03,601 [WARNING] django.request: Not Found: /sslvpnLogin.html
+2026-12-16 12:34:03,602 [WARNING] django.server: "GET /sslvpnLogin.html HTTP/1.1" 404 179
+2026-12-16 12:34:04,243 [WARNING] django.request: Not Found: /api/sonicos/auth
+2026-12-16 12:34:04,244 [WARNING] django.server: "GET /api/sonicos/auth HTTP/1.1" 404 179
+2026-12-16 12:34:04,919 [WARNING] django.request: Not Found: /api/sonicos/tfa
+2026-12-16 12:34:04,921 [WARNING] django.server: "GET /api/sonicos/tfa HTTP/1.1" 404 179
+2026-12-16 12:34:05,593 [WARNING] django.request: Not Found: /sonicui/7/sslvpn-portal/
+2026-12-16 12:34:05,595 [WARNING] django.server: "GET /sonicui/7/sslvpn-portal/ HTTP/1.1" 404 179
+2026-12-16 12:34:07,339 [WARNING] django.request: Not Found: /sdk
+2026-12-16 12:34:07,340 [WARNING] django.server: "GET /sdk HTTP/1.1" 404 179
+2026-12-16 12:34:17,619 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:34:17,948 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:34:18,347 [WARNING] django.request: Not Found: /favicon.ico
+2026-12-16 12:34:18,348 [WARNING] django.server: "GET /favicon.ico HTTP/1.1" 404 179
+2026-12-16 12:34:18,848 [WARNING] django.security.csrf: Forbidden (CSRF cookie not set.): /
+2026-12-16 12:34:18,849 [WARNING] django.server: "POST / HTTP/1.1" 403 1367
+2026-12-16 12:34:19,804 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:34:20,034 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:34:20,706 [WARNING] django.request: Not Found: /dana-na
+2026-12-16 12:34:20,707 [WARNING] django.server: "GET /dana-na HTTP/1.1" 404 179
+2026-12-16 12:34:20,947 [WARNING] django.request: Not Found: /global-protect/prelogin.esp
+2026-12-16 12:34:20,949 [WARNING] django.server: "POST /global-protect/prelogin.esp?tmp=tmp&clientVer=4100&clientos=Windows HTTP/1.1" 404 179
+2026-12-16 12:34:21,167 [WARNING] django.request: Not Found: /ssl-vpn/prelogin.esp
+2026-12-16 12:34:21,168 [WARNING] django.server: "POST /ssl-vpn/prelogin.esp?tmp=tmp&clientVer=4100&clientos=Windows HTTP/1.1" 404 179
+2026-12-16 12:34:21,398 [INFO] django.server: "GET / HTTP/1.1" 302 0
+2026-12-16 12:34:21,625 [INFO] django.server: "GET /login/?next=/ HTTP/1.1" 200 1179
+2026-12-16 12:34:21,863 [WARNING] django.request: Not Found: /clients
+2026-12-16 12:34:21,864 [WARNING] django.server: "POST /clients HTTP/1.1" 404 179
+2026-12-16 12:34:22,084 [WARNING] django.request: Not Found: /sra_{BA195980-CD49-458b-9E23-C84EE0ADCD75}/
+2026-12-16 12:34:22,085 [WARNING] django.server: "SSTP_DUPLEX_POST /sra_%7BBA195980-CD49-458b-9E23-C84EE0ADCD75%7D/ HTTP/1.1" 404 179
+2026-12-16 12:35:13,827 [ERROR] django.security.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+Traceback (most recent call last):
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/utils/deprecation.py", line 119, in __call__
+    response = self.process_request(request)
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/middleware/common.py", line 48, in process_request
+    host = request.get_host()
+  File "/www/wwwroot/python/nielit_automation/.venv/lib/python3.10/site-packages/django/http/request.py", line 203, in get_host
+    raise DisallowedHost(msg)
+django.core.exceptions.DisallowedHost: Invalid HTTP_HOST header: 'server.cscindia.org.in'. You may need to add 'server.cscindia.org.in' to ALLOWED_HOSTS.
+2026-12-16 12:35:13,832 [WARNING] django.server: "GET /home/courses?language=english&category=agri-management&level=advanced&rating=4 HTTP/1.1" 400 143
+2026-12-16 12:38:33,165 [WARNING] django.request: Not Found: /robots.txt
+2026-12-16 12:38:33,169 [WARNING] django.server: "GET /robots.txt HTTP/1.1" 404 179
