@@ -1,8 +1,12 @@
+import base64
 import csv
+from io import BytesIO
+import json
 import os
 import subprocess
 import sys
 import threading
+import zipfile
 from pathlib import Path
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -26,7 +30,15 @@ from .documents import (
     sync_candidate_drive_documents,
 )
 from .automation_session import portal_worker
-from .management.commands.portal import automate_single_candidate, get_session_fill_state, request_fill_now
+from .management.commands.portal import (
+    _record_automation_failure,
+    _record_fill_attempt,
+    automate_single_candidate,
+    build_candidate_payload,
+    get_session_fill_state,
+    load_portal_mapping,
+    request_fill_now,
+)
 
 _AUTOMATION_LOCK = threading.Lock()
 _ACTIVE_AUTOMATIONS = set()
@@ -517,6 +529,152 @@ def trigger_fill_now(request, pk):
         return JsonResponse({'ok': False, 'error': msg}, status=409)
     messages.error(request, msg)
     return redirect('detail', pk)
+
+
+@staff
+@require_POST
+def extension_payload(request, pk):
+    """Validate/claim candidate and return full JSON + short-named image payloads for the Chrome Extension."""
+    applicant = get_object_or_404(Applicant, pk=pk)
+    mode = (request.POST.get('mode') or 'launch').strip().lower()
+    force = request.POST.get('force') in ('1', 'true', 'on')
+
+    if mode != 'fill_now' and request.POST.get('verified_checkbox') != 'on':
+        return JsonResponse(
+            {'ok': False, 'error': 'Confirm that you have verified all candidate details and documents.'},
+            status=400,
+        )
+
+    ok_save, save_err = _save_inline_candidate_fields(request, applicant)
+    if not ok_save:
+        return JsonResponse({'ok': False, 'error': save_err}, status=400)
+
+    try:
+        prepared_files = prepare_portal_images(applicant)
+    except ValueError as exc:
+        refresh(applicant)
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    refresh(applicant)
+    issues = (
+        validate(applicant.data, applicant.documents.values_list('kind', flat=True))
+        + applicant.data.get('import_conflicts', [])
+    )
+    if issues:
+        applicant.issues = issues
+        if applicant.status not in ('Submitted', 'In progress', 'Filled'):
+            applicant.status = 'Review'
+        applicant.save(update_fields=['issues', 'status', 'updated'])
+        return JsonResponse(
+            {
+                'ok': False,
+                'error': 'Complete all missing/invalid fields before launching portal automation: ' + '; '.join(issues),
+            },
+            status=400,
+        )
+
+    with _AUTOMATION_LOCK:
+        updated = Applicant.objects.filter(
+            pk=applicant.pk,
+            status__in=('Ready', 'Failed', 'In progress', 'Filled'),
+        ).update(status='In progress')
+        if updated != 1:
+            return JsonResponse(
+                {'ok': False, 'error': 'Candidate has already been submitted.'},
+                status=409,
+            )
+
+    applicant.refresh_from_db()
+    config = load_portal_mapping()
+    data, files = build_candidate_payload(applicant)
+    files.update(prepared_files)
+
+    encoded_files = {}
+    for kind, file_path in files.items():
+        fpath = Path(file_path)
+        if not fpath.is_file():
+            continue
+        assert len(fpath.name) < 13, f'Portal filename {fpath.name!r} must be < 13 characters'
+        encoded_files[kind] = {
+            'filename': fpath.name,
+            'content_type': 'image/jpeg' if fpath.suffix.lower() in ('.jpg', '.jpeg') else 'application/octet-stream',
+            'base64': base64.b64encode(fpath.read_bytes()).decode('ascii'),
+        }
+
+    return JsonResponse(
+        {
+            'ok': True,
+            'candidate_id': applicant.pk,
+            'status': applicant.status,
+            'force': force,
+            'portal_url': config['url'],
+            'prerequisites': config.get('prerequisites', {}),
+            'mapping': config['fields'],
+            'data': data,
+            'files': encoded_files,
+        }
+    )
+
+
+@staff
+@require_POST
+def extension_complete(request, pk):
+    """Record completion or failure reported by the client-side Chrome Extension."""
+    applicant = get_object_or_404(Applicant, pk=pk)
+    try:
+        body = json.loads(request.body.decode('utf-8') or '{}')
+    except (ValueError, UnicodeDecodeError):
+        body = {}
+
+    ok = bool(body.get('ok', True))
+    if not ok:
+        err = str(body.get('error') or 'Chrome Extension automation failed.')
+        _record_automation_failure(applicant.pk, err)
+        applicant.refresh_from_db()
+        return JsonResponse({'ok': True, 'status': applicant.status, 'error': err})
+
+    completed = list(body.get('completed') or [])
+    pending = list(body.get('pending') or [])
+    notes = [
+        m for m in pending
+        if isinstance(m, str) and m.startswith(('photo:', 'signature:', 'thumb:')) and 'not uniquely visible' not in m
+    ]
+    _record_fill_attempt(
+        applicant.pk,
+        len(completed),
+        len(pending),
+        mark_filled=True,
+        upload_notes=notes,
+    )
+    applicant.refresh_from_db()
+    return JsonResponse(
+        {
+            'ok': True,
+            'status': applicant.status,
+            'completed_count': len(completed),
+            'pending_count': len(pending),
+            'pending': pending,
+        }
+    )
+
+
+@staff
+def download_extension(request):
+    """Package nielit_extension/ as a downloadable zip for one-click Chrome Load Unpacked."""
+    ext_dir = settings.BASE_DIR / 'nielit_extension'
+    if not ext_dir.is_dir():
+        return HttpResponse('Chrome extension directory not found.', status=404)
+
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for file_path in sorted(ext_dir.rglob('*')):
+            if file_path.is_file() and '__pycache__' not in file_path.parts:
+                arcname = Path('nielit_extension') / file_path.relative_to(ext_dir)
+                zf.write(file_path, arcname.as_posix())
+    buf.seek(0)
+    resp = HttpResponse(buf.getvalue(), content_type='application/zip')
+    resp['Content-Disposition'] = 'attachment; filename="nielit_extension.zip"'
+    return resp
 
 
 @staff

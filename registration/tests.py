@@ -2178,4 +2178,151 @@ class ImporterLockSafetyTests(TransactionTestCase):
             mock_sync.assert_not_called()
 
 
+class ChromeExtensionBridgeTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        self.user = User.objects.create_user(username='ext_staff', password='pw', is_staff=True)
+        self.client.force_login(self.user)
+        self.batch = ImportBatch.objects.create(filename='ext.xlsx', sheet='Sheet1')
+
+    def _create_ready_candidate(self, status='Ready'):
+        from django.core.files.base import ContentFile
+
+        data = normalize(
+            {
+                'name': 'Extension Applicant',
+                'father': 'Extension Father',
+                'mother': 'Extension Mother',
+                'gender': 'Female',
+                'dob': '2003-08-15',
+                'category': 'General',
+                'religion': 'Hindu',
+                'mobile': '9876500001',
+                'email': 'ext@example.com',
+                'address': '12 Main Road',
+                'state': 'Andhra Pradesh',
+                'district': 'East Godavari',
+                'pincode': '533437',
+                'aadhaar': '987654321098',
+                'apaar': '987654321012',
+                'qualification': 'B.Tech',
+                'college': 'Pragati University',
+                'course': 'O Level',
+            }
+        )
+        applicant = Applicant.objects.create(
+            batch=self.batch,
+            source_sheet='Sheet1',
+            source_row=1,
+            identity='ext-cand-1',
+            name=data['name'],
+            college=data['college'],
+            admission='Yes',
+            data=data,
+            issues=[],
+            status=status,
+        )
+        jpg_stream = BytesIO()
+        Image.new('RGB', (140, 140), (30, 70, 120)).save(jpg_stream, format='JPEG')
+        jpg_bytes = jpg_stream.getvalue()
+        for kind in ('photo', 'signature', 'thumb'):
+            doc = Document(applicant=applicant, kind=kind)
+            doc.file.save(f'very_long_original_{kind}_filename.jpg', ContentFile(jpg_bytes))
+            doc.save()
+        return applicant
+
+    def test_extension_manifest_and_download_zip(self):
+        from zipfile import ZipFile
+
+        manifest_path = settings.BASE_DIR / 'nielit_extension' / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        self.assertEqual(manifest['manifest_version'], 3)
+        self.assertEqual(manifest['background']['service_worker'], 'background.js')
+        for perm in ('tabs', 'storage', 'scripting', 'webNavigation'):
+            self.assertIn(perm, manifest['permissions'])
+
+        res = self.client.get(reverse('download_extension'))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res['Content-Type'], 'application/zip')
+        with ZipFile(BytesIO(res.content)) as zf:
+            names = set(zf.namelist())
+            self.assertIn('nielit_extension/manifest.json', names)
+            self.assertIn('nielit_extension/background.js', names)
+            self.assertIn('nielit_extension/desk_bridge.js', names)
+            self.assertIn('nielit_extension/portal_filler.js', names)
+
+    def test_extension_payload_validation_gate_and_short_file_encoding(self):
+        import base64
+
+        with TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            applicant = self._create_ready_candidate()
+
+            # Missing verified checkbox -> 400
+            bad_chk = self.client.post(
+                reverse('extension_payload', args=[applicant.pk]),
+                {'mode': 'launch'},
+            )
+            self.assertEqual(bad_chk.status_code, 400)
+
+            # Missing required mother -> 400
+            bad_data = self.client.post(
+                reverse('extension_payload', args=[applicant.pk]),
+                {'mode': 'launch', 'verified_checkbox': 'on', 'mother': ''},
+            )
+            self.assertEqual(bad_data.status_code, 400)
+            self.assertIn('mother', bad_data.json()['error'].lower())
+
+            # Restore mother + valid request -> 200 with short basenames and base64 bytes
+            ok_res = self.client.post(
+                reverse('extension_payload', args=[applicant.pk]),
+                {'mode': 'launch', 'verified_checkbox': 'on', 'mother': 'RESTORED MOTHER'},
+            )
+            self.assertEqual(ok_res.status_code, 200)
+            payload = ok_res.json()
+            self.assertTrue(payload['ok'])
+            self.assertEqual(payload['status'], 'In progress')
+            self.assertEqual(payload['data']['mother'], 'RESTORED MOTHER')
+            self.assertIn('same_as_permanent_address', payload['mapping'])
+            for kind, expected_name in (('photo', 'photo.jpg'), ('signature', 'sign.jpg'), ('thumb', 'thumb.jpg')):
+                finfo = payload['files'][kind]
+                self.assertEqual(finfo['filename'], expected_name)
+                self.assertLess(len(finfo['filename']), 13)
+                self.assertGreater(len(base64.b64decode(finfo['base64'])), 100)
+
+            # Submitted applicant -> 409
+            applicant.status = 'Submitted'
+            applicant.save(update_fields=['status'])
+            sub_res = self.client.post(
+                reverse('extension_payload', args=[applicant.pk]),
+                {'mode': 'launch', 'verified_checkbox': 'on'},
+            )
+            self.assertEqual(sub_res.status_code, 409)
+
+    def test_extension_complete_records_filled_and_failure(self):
+        with TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            applicant = self._create_ready_candidate(status='In progress')
+
+            res_ok = self.client.post(
+                reverse('extension_complete', args=[applicant.pk]),
+                data=json.dumps({'ok': True, 'completed': ['name', 'photo'], 'pending': []}),
+                content_type='application/json',
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            applicant.refresh_from_db()
+            self.assertEqual(applicant.status, 'Filled')
+            self.assertTrue(Activity.objects.filter(applicant=applicant, event='Portal fill attempted').exists())
+
+            res_fail = self.client.post(
+                reverse('extension_complete', args=[applicant.pk]),
+                data=json.dumps({'ok': False, 'error': 'Extension timeout'}),
+                content_type='application/json',
+            )
+            self.assertEqual(res_fail.status_code, 200)
+            applicant.refresh_from_db()
+            self.assertEqual(applicant.status, 'Failed')
+            self.assertTrue(Activity.objects.filter(applicant=applicant, event='Portal automation failed').exists())
+
+
+
 

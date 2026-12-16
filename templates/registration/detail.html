@@ -108,14 +108,14 @@
       {% endif %}
     </section>
 
-    <section class="panel">
+    <section class="panel" id="portal-registration-panel" data-candidate-id="{{ a.id }}" data-ext-payload-url="{% url 'extension_payload' a.id %}" data-ext-complete-url="{% url 'extension_complete' a.id %}">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
         <h3 style="margin:0;">Portal registration</h3>
         <span id="session-status-badge" class="status {% if session_snapshot.browser_open %}ready{% else %}review{% endif %}">
           {% if session_snapshot.browser_open %}Browser Ready (Shared Session){% else %}Not Launched{% endif %}
         </span>
       </div>
-      <p>Opens the official NIELIT portal in a shared split-screen browser on the right half. Complete OTP, CAPTCHA, login, and final submission manually.</p>
+      <p>Opens the official NIELIT portal in a split-screen Chrome window on the right half. Complete OTP, CAPTCHA, login, and final submission manually. <small id="ext-install-hint">(<a href="{% url 'download_extension' %}">Download Chrome Extension</a> for 0 ms browser auto-fill)</small></p>
       {% if a.status == 'Submitted' %}
       <p>Application: {{ a.application_number }}</p>
       {% elif a.issues %}
@@ -197,6 +197,48 @@
   const btn = document.getElementById('automate-btn');
   const statusBox = document.getElementById('automation-status');
   const badge = document.getElementById('applicant-status-badge');
+  const sessionBadge = document.getElementById('session-status-badge');
+  const panel = document.getElementById('portal-registration-panel');
+  const extHint = document.getElementById('ext-install-hint');
+
+  function hasExtension() {
+    return document.documentElement.dataset.nielitExtReady === '1';
+  }
+
+  function updateExtUi() {
+    if (!hasExtension()) return;
+    if (extHint) extHint.textContent = '(Chrome Extension Connected \u2713)';
+    if (sessionBadge && !sessionBadge.textContent.includes('Shared Session')) {
+      sessionBadge.textContent = 'Chrome Extension Ready';
+      sessionBadge.className = 'status ready';
+    }
+    window.postMessage({ source: 'NIELIT_DESK', type: 'GET_EXT_STATUS', requestId: 'init' }, window.location.origin);
+  }
+
+  window.addEventListener('nielit-ext-ready', updateExtUi);
+  updateExtUi();
+
+  const extPendingCallbacks = {};
+
+  function postToExtension(message) {
+    return new Promise((resolve) => {
+      const requestId = 'req_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      const timer = setTimeout(() => {
+        delete extPendingCallbacks[requestId];
+        resolve({ ok: false, error: 'Chrome Extension did not respond in time.' });
+      }, 10000);
+      extPendingCallbacks[requestId] = (resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      };
+      window.postMessage({ source: 'NIELIT_DESK', requestId, ...message }, window.location.origin);
+    });
+  }
+
+  function getCsrfToken() {
+    const inp = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    return inp ? inp.value : '';
+  }
 
   function setStatusText(text, isError) {
     if (!statusBox) return;
@@ -204,6 +246,77 @@
     statusBox.textContent = text;
     statusBox.className = isError ? 'notice error' : 'notice';
   }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const msg = event.data;
+    if (!msg || msg.source !== 'NIELIT_EXT') return;
+
+    if (msg.type === 'EXT_READY') {
+      updateExtUi();
+      return;
+    }
+    if (msg.type === 'EXT_STATUS' && msg.browserOpen && sessionBadge) {
+      sessionBadge.textContent = 'Chrome Extension Ready (Split Window Open)';
+      sessionBadge.className = 'status ready';
+      return;
+    }
+    if (msg.type === 'LAUNCH_ACK' && msg.requestId && extPendingCallbacks[msg.requestId]) {
+      const cb = extPendingCallbacks[msg.requestId];
+      delete extPendingCallbacks[msg.requestId];
+      cb(msg);
+      return;
+    }
+    if (msg.type === 'PORTAL_FILL_FINISHED') {
+      const candId = panel ? Number(panel.dataset.candidateId) : null;
+      if (candId && Number(msg.candidateId) !== candId) return;
+      const completeUrl = msg.completeUrl || (panel ? panel.dataset.extCompleteUrl : '');
+      if (completeUrl) {
+        try {
+          const res = await fetch(completeUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRFToken': getCsrfToken(),
+              'Accept': 'application/json',
+            },
+            body: JSON.stringify({
+              ok: Boolean(msg.ok),
+              completed: msg.completed || [],
+              pending: msg.pending || [],
+              error: msg.error || '',
+            }),
+          });
+          const doneData = await res.json();
+          if (badge && doneData.status) {
+            badge.textContent = doneData.status;
+            badge.className = 'status ' + doneData.status.toLowerCase().replace(/\s+/g, '-');
+          }
+          if (msg.ok) {
+            const count = (msg.completed || []).length;
+            setStatusText(`Filled ${count} controls on right Chrome window. Enter CAPTCHA and submit.`, false);
+            if (!document.getElementById('fill-now-form')) {
+              window.location.reload();
+              return;
+            }
+            if (document.getElementById('fill-complete-badge')) document.getElementById('fill-complete-badge').hidden = false;
+            if (document.getElementById('force-fill-btn')) {
+              document.getElementById('force-fill-btn').hidden = false;
+              document.getElementById('force-fill-btn').disabled = false;
+            }
+            if (document.getElementById('fill-now-btn')) {
+              document.getElementById('fill-now-btn').disabled = false;
+              document.getElementById('fill-now-btn').textContent = 'Auto-Fill Details Now';
+            }
+          } else {
+            setStatusText('Extension error: ' + (msg.error || 'Check portal tab.'), true);
+          }
+        } catch (err) {
+          setStatusText('Filled in browser, but failed to update desk status.', true);
+        }
+      }
+    }
+  });
 
   function pollStatus(url) {
     if (!url) return;
@@ -244,6 +357,65 @@
   const forceInput = document.getElementById('fill-force-input');
   const fillCompleteBadge = document.getElementById('fill-complete-badge');
 
+  async function runViaExtension(mode, isForce, formSource) {
+    const payloadUrl = panel ? panel.dataset.extPayloadUrl : '';
+    const completeUrl = panel ? panel.dataset.extCompleteUrl : '';
+    if (!payloadUrl) return false;
+
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', getCsrfToken());
+    fd.append('mode', mode);
+    fd.append('force', isForce ? '1' : '0');
+    if (checkbox && checkbox.checked) fd.append('verified_checkbox', 'on');
+    else if (formSource && formSource.querySelector('input[name="verified_checkbox"]:checked')) fd.append('verified_checkbox', 'on');
+
+    const infoForm = document.getElementById('candidate-info-form');
+    const fieldset = infoForm ? infoForm.querySelector('fieldset') : null;
+    if (infoForm && (!fieldset || !fieldset.disabled)) {
+      for (const [k, v] of new FormData(infoForm).entries()) {
+        if (k !== 'csrfmiddlewaretoken') fd.append(k, v);
+      }
+    }
+
+    const res = await fetch(payloadUrl, {
+      method: 'POST',
+      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body: fd,
+    });
+    const payload = await res.json();
+    if (!res.ok || !payload.ok) {
+      setStatusText(payload.error || 'Could not prepare portal payload.', true);
+      return false;
+    }
+    if (badge && payload.status) {
+      badge.textContent = payload.status;
+      badge.className = 'status ' + payload.status.toLowerCase().replace(/\s+/g, '-');
+    }
+
+    const ack = await postToExtension({
+      type: 'LAUNCH_AND_FILL',
+      payload,
+      force: Boolean(isForce),
+      completeUrl,
+      screen: {
+        availWidth: screen.availWidth || 1920,
+        availHeight: screen.availHeight || 1080,
+        availLeft: screen.availLeft || 0,
+        availTop: screen.availTop || 0,
+      },
+    });
+    if (!ack.ok) {
+      setStatusText(ack.error || 'Could not signal Chrome Extension.', true);
+      return false;
+    }
+    if (sessionBadge) {
+      sessionBadge.textContent = 'Chrome Extension Ready (Split Window Open)';
+      sessionBadge.className = 'status ready';
+    }
+    setStatusText('Opening split-screen NIELIT tab and auto-filling fields...', false);
+    return true;
+  }
+
   async function submitFillRequest(isForce) {
     if (!fillNowForm || !fillNowBtn) return;
     if (forceInput) forceInput.value = isForce ? '1' : '0';
@@ -252,6 +424,24 @@
     const prevLabel = fillNowBtn.textContent;
     fillNowBtn.textContent = isForce ? 'Re-filling...' : 'Downloading Drive images & filling...';
     setStatusText(isForce ? 'Re-filling visible fields and images...' : 'Downloading Drive images & filling...', false);
+
+    if (hasExtension()) {
+      try {
+        const okExt = await runViaExtension('fill_now', isForce, fillNowForm);
+        if (!okExt) {
+          fillNowBtn.disabled = false;
+          fillNowBtn.textContent = prevLabel;
+          if (forceFillBtn) forceFillBtn.disabled = false;
+        }
+      } catch (err) {
+        setStatusText('Failed to signal Chrome Extension.', true);
+        fillNowBtn.disabled = false;
+        fillNowBtn.textContent = prevLabel;
+        if (forceFillBtn) forceFillBtn.disabled = false;
+      }
+      return;
+    }
+
     try {
       const res = await fetch(fillNowForm.action, {
         method: 'POST',
@@ -318,6 +508,19 @@
 
     btn.disabled = true;
     setStatusText('Launching NIELIT Portal on right half...', false);
+
+    if (hasExtension()) {
+      try {
+        const okExt = await runViaExtension('launch', false, form);
+        if (!okExt) {
+          syncButton();
+        }
+      } catch (err) {
+        setStatusText('Request failed while launching Chrome Extension.', true);
+        syncButton();
+      }
+      return;
+    }
 
     try {
       const res = await fetch(form.action, {

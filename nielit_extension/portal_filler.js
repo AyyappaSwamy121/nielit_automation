@@ -1,0 +1,560 @@
+(async function () {
+  if (!/^https:\/\/([a-z0-9-]+\.)*nielit\.(gov\.in|in)$/i.test(window.location.hostname)) {
+    return;
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const normText = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const normCompact = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+  const OPTION_ALIASES = {
+    applied_as: { 'through institute': 'nielit center accredited institute' },
+    category: {
+      obc: 'other backward class',
+      sc: 'scheduled caste',
+      st: 'scheduled tribe',
+      oc: 'general',
+    },
+    religion: {
+      hindu: 'hinduism',
+      christian: 'christianity',
+      muslim: 'islam',
+    },
+    course: {
+      aida: 'ai development associate',
+      'artificial intelligence development associate': 'ai development associate',
+    },
+  };
+
+  function isVisible(el) {
+    if (!el) return false;
+    const st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return false;
+    return Boolean(el.offsetParent !== null || el.getClientRects().length > 0);
+  }
+
+  function dispatchFieldEvents(el) {
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+  function formatDateValue(val, fmt) {
+    if (!fmt || !val) return String(val || '');
+    const m = String(val).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return String(val);
+    if (fmt === '%d-%b-%Y') {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const mon = months[parseInt(m[2], 10) - 1];
+      if (mon) return `${m[3]}-${mon}-${m[1]}`;
+    }
+    return String(val);
+  }
+
+  function matchSelectOption(selectEl, value, field = '') {
+    const raw = String(value || '').trim();
+    if (!raw || !selectEl) return null;
+    const opts = Array.from(selectEl.options || []).filter((o) => !o.text.trim().startsWith('--') && o.text.trim() !== '');
+    const cf = raw.toLowerCase();
+
+    let hit = opts.filter((o) => o.text.trim().toLowerCase() === cf);
+    if (hit.length === 1) return hit[0];
+
+    hit = opts.filter((o) => o.text.split('/')[0].trim().toLowerCase() === cf);
+    if (hit.length === 1) return hit[0];
+
+    let valNorm = normText(raw);
+    if (OPTION_ALIASES[field]) {
+      for (const [k, target] of Object.entries(OPTION_ALIASES[field])) {
+        if (valNorm === k || valNorm.startsWith(k + ' ')) {
+          valNorm = target;
+          break;
+        }
+      }
+    }
+
+    hit = opts.filter((o) => normText(o.text.split('/')[0]) === valNorm || normText(o.text) === valNorm);
+    if (hit.length === 1) return hit[0];
+
+    const valCompact = normCompact(valNorm);
+    if (valCompact) {
+      hit = opts.filter((o) => normCompact(o.text.split('/')[0]) === valCompact || normCompact(o.text) === valCompact);
+      if (hit.length === 1) return hit[0];
+    }
+
+    if (valNorm.length >= 6) {
+      hit = opts.filter((o) => {
+        const first = normText(o.text.split('/')[0]);
+        return first.startsWith(valNorm) || valNorm.startsWith(first);
+      });
+      if (hit.length === 1) return hit[0];
+      if (valCompact.length >= 6) {
+        hit = opts.filter((o) => {
+          const oc = normCompact(o.text);
+          return oc.includes(valCompact) || valCompact.includes(oc);
+        });
+        if (hit.length === 1) return hit[0];
+      }
+    }
+    return null;
+  }
+
+  async function waitForDependentSelect(sel, targetVal, timeoutMs = 15000) {
+    const target = normCompact(targetVal);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const el = document.querySelector(sel);
+      if (el && !el.disabled) {
+        const opts = Array.from(el.options || []).filter((o) => !o.text.trim().startsWith('--') && o.text.trim() !== '');
+        if (opts.length > 0) {
+          if (!target) return true;
+          const found = opts.some((o) => {
+            const n = normCompact(o.text);
+            return n === target || n.includes(target) || target.includes(n);
+          });
+          if (found) return true;
+        }
+      }
+      await sleep(75);
+    }
+    return false;
+  }
+
+  async function dismissAlertModal(timeoutMs = 5000) {
+    const closeSelectors = [
+      '#CancleBtn',
+      '#PopUpPanel input[value="Close"]',
+      '#PopUpPanel button',
+      'input[type="submit"][value="Close"]',
+      'input[type="button"][value="Close"]',
+    ];
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      for (const sel of closeSelectors) {
+        const btn = document.querySelector(sel);
+        if (btn && isVisible(btn) && /close/i.test(btn.value || btn.innerText || '')) {
+          btn.click();
+          await sleep(150);
+          return true;
+        }
+      }
+      const fallbackBtn = Array.from(document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"]'))
+        .find((b) => isVisible(b) && (b.innerText || b.value || '').trim().toLowerCase() === 'close');
+      if (fallbackBtn) {
+        fallbackBtn.click();
+        await sleep(150);
+        return true;
+      }
+      await sleep(80);
+    }
+    return false;
+  }
+
+  function findElementBySpec(spec) {
+    if (spec.selector) {
+      const list = Array.from(document.querySelectorAll(spec.selector));
+      const allowHidden = spec.type === 'file';
+      const filtered = list.filter((e) => !e.disabled && (allowHidden || isVisible(e)));
+      if (filtered.length > 0) return filtered;
+    }
+    for (const labelText of spec.labels || []) {
+      const target = labelText.trim().toLowerCase();
+      for (const lbl of document.querySelectorAll('label')) {
+        const txt = (lbl.innerText || '').trim().toLowerCase();
+        if (txt === target || txt.includes(target)) {
+          const id = lbl.getAttribute('for');
+          const el = id ? document.getElementById(id) : lbl.querySelector('input,select,textarea');
+          if (el && !el.disabled && (spec.type === 'file' || isVisible(el))) return [el];
+        }
+      }
+    }
+    return [];
+  }
+
+  function isBatchableTextSpec(spec) {
+    return (
+      Boolean(spec.selector) &&
+      !['file', 'checkbox', 'radio'].includes(spec.type) &&
+      !spec.date_format &&
+      !spec.wait_for_dependent &&
+      !spec.dismiss_modal
+    );
+  }
+
+  function base64ToFile(fileSpec) {
+    const raw = atob(fileSpec.base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new File([bytes], fileSpec.filename, { type: fileSpec.content_type || 'image/jpeg' });
+  }
+
+  function findByTextMatch(selectors, regex) {
+    for (const sel of selectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (isVisible(el) && !el.disabled) return el;
+      }
+    }
+    if (regex) {
+      for (const el of document.querySelectorAll('a, button, input[type="button"], input[type="submit"]')) {
+        const txt = (el.innerText || el.value || '').trim();
+        if (isVisible(el) && !el.disabled && regex.test(txt)) return el;
+      }
+    }
+    return null;
+  }
+
+  const resp = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_RUN' });
+  const run = resp && resp.activeRun;
+  if (!run || run.done) return;
+
+  const isFormFrame = Boolean(document.querySelector('#DdlAccState'));
+  const isTopWindow = window === window.top;
+
+  // Handle landing & static-URL prerequisites in top frame when form isn't rendered yet
+  if (!isFormFrame) {
+    if (!isTopWindow) return;
+    if (window.__nielitPrereqRunning === run.runId) return;
+    window.__nielitPrereqRunning = run.runId;
+    try {
+      const prereqs = run.payload.prerequisites || {};
+      const doneSteps = new Set();
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const curState = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_RUN' });
+        if (!curState?.activeRun || curState.activeRun.done || curState.activeRun.runId !== run.runId) return;
+        if (document.querySelector(prereqs.form_anchor_selector || '#DdlAccState')) return;
+
+        const notif = document.getElementById('showimage');
+        if (notif && isVisible(notif)) notif.style.display = 'none';
+
+        const bodyLower = (document.body?.innerText || '').toLowerCase();
+        if (bodyLower.includes('registration successful') || bodyLower.includes('print application')) {
+          await chrome.runtime.sendMessage({ type: 'NAVIGATE_PORTAL_BASE', runId: run.runId, url: run.payload.portal_url });
+          return;
+        }
+
+        if (!doneSteps.has('declaration')) {
+          const chk = findByTextMatch(prereqs.declaration_checkbox_selectors || ['#chk1']);
+          const agree = findByTextMatch(prereqs.agree_button_selectors || ['#btnSave'], /i agree/i);
+          if (chk && agree) {
+            if (!chk.checked) chk.click();
+            await sleep(100);
+            if (!agree.disabled) {
+              doneSteps.add('declaration');
+              agree.click();
+              await sleep(250);
+              continue;
+            }
+          }
+        }
+
+        if (!doneSteps.has('course')) {
+          const courseEl = findByTextMatch(prereqs.course_selectors || ['a', 'select#DDLRegForCourse'], /ai development associate/i);
+          if (courseEl) {
+            doneSteps.add('course');
+            if (courseEl.tagName.toLowerCase() === 'select') {
+              const opt = matchSelectOption(courseEl, prereqs.course_text || 'AI Development Associate', 'course');
+              if (opt) {
+                courseEl.value = opt.value;
+                dispatchFieldEvents(courseEl);
+              }
+              const proc = findByTextMatch(prereqs.proceed_button_selectors || [], /proceed/i);
+              if (proc) proc.click();
+            } else {
+              courseEl.click();
+            }
+            await sleep(250);
+            continue;
+          }
+        }
+
+        if (!doneSteps.has('apply_online')) {
+          const applyBtn = findByTextMatch(prereqs.apply_online_selectors || ["input[value='Apply Online']"], /^apply online$/i);
+          if (applyBtn) {
+            doneSteps.add('apply_online');
+            applyBtn.click();
+            await sleep(250);
+            continue;
+          }
+        }
+
+        await sleep(150);
+      }
+    } finally {
+      window.__nielitPrereqRunning = null;
+    }
+    return;
+  }
+
+  // Inside registration form frame (#DdlAccState present)
+  if (window.__nielitFillingRunId === run.runId) return;
+  window.__nielitFillingRunId = run.runId;
+
+  const { mapping = {}, data = {}, files = {} } = run.payload;
+  const completedSet = new Set(run.completedFields || []);
+  const uploadedSet = new Set(run.uploadedFiles || []);
+  const force = Boolean(run.force);
+
+  // If the page holds stale values from a previously submitted candidate, reset cleanly
+  const existingName = (document.querySelector('#txtAppName')?.value || '').trim();
+  const targetName = String(data.name || '').trim();
+  if (!force && completedSet.size === 0 && existingName && targetName && existingName.toLowerCase() !== targetName.toLowerCase()) {
+    await chrome.runtime.sendMessage({ type: 'NAVIGATE_PORTAL_BASE', runId: run.runId, url: run.payload.portal_url });
+    return;
+  }
+
+  const completedNow = [];
+  const pending = [];
+
+  async function reportProgress(newCompleted, newUploaded) {
+    if (!newCompleted.length && !newUploaded.length) return;
+    await chrome.runtime.sendMessage({
+      type: 'MARK_PROGRESS',
+      runId: run.runId,
+      completedFields: newCompleted,
+      uploadedFiles: newUploaded,
+    });
+  }
+
+  // Salutation from gender
+  const genderStr = String(data.gender || '').trim().toLowerCase();
+  const salTarget = { male: 'mr.', female: 'ms.', transgender: 'others' }[genderStr];
+  const salEl = document.querySelector('#ddlSalutaionName');
+  if (salEl && isVisible(salEl) && !salEl.disabled && salTarget) {
+    const curSal = salEl.options[salEl.selectedIndex]?.text?.trim() || '';
+    if (curSal.startsWith('--')) {
+      const mOpt = Array.from(salEl.options).find((o) => o.text.split('/')[0].trim().toLowerCase() === salTarget);
+      if (mOpt) {
+        salEl.value = mOpt.value;
+        dispatchFieldEvents(salEl);
+      }
+    }
+  }
+
+  let batchQueue = [];
+
+  async function flushBatch() {
+    if (!batchQueue.length) return;
+    const toProcess = batchQueue;
+    batchQueue = [];
+    const filledBatch = [];
+    for (const item of toProcess) {
+      const matches = findElementBySpec(item.spec);
+      if (matches.length !== 1) {
+        await fillSingle(item.field, item.spec, item.val);
+        continue;
+      }
+      const el = matches[0];
+      const tag = el.tagName.toLowerCase();
+      const itype = (el.getAttribute('type') || 'text').toLowerCase();
+      if ((tag !== 'input' && tag !== 'textarea') || (tag === 'input' && !['text', 'email', 'tel', 'number', 'search', 'url', ''].includes(itype))) {
+        await fillSingle(item.field, item.spec, item.val);
+        continue;
+      }
+      if (el.readOnly || (el.getAttribute('onchange') || '').includes('__doPostBack')) {
+        await fillSingle(item.field, item.spec, item.val);
+        continue;
+      }
+      const maxLen = el.getAttribute('maxlength');
+      if (maxLen && /^\d+$/.test(maxLen) && String(item.val).length > parseInt(maxLen, 10)) {
+        pending.push(`${item.field}: value exceeds control length`);
+        continue;
+      }
+      const cur = el.value || '';
+      if (!force && cur && cur.trim() !== String(item.val).trim()) {
+        pending.push(`${item.field}: existing value differs; retained`);
+        continue;
+      }
+      if (force || cur.trim() !== String(item.val).trim()) {
+        el.value = String(item.val);
+        dispatchFieldEvents(el);
+      }
+      completedSet.add(item.field);
+      completedNow.push(item.field);
+      filledBatch.push(item.field);
+    }
+    await reportProgress(filledBatch, []);
+  }
+
+  async function fillSingle(field, spec, value) {
+    const matches = findElementBySpec(spec);
+    if (!matches.length) {
+      pending.push(`${field}: not uniquely visible`);
+      return;
+    }
+
+    if (matches.length > 1 && matches.every((m) => (m.getAttribute('type') || '').toLowerCase() === 'radio')) {
+      const target = String(value).trim().toLowerCase();
+      const chosen = matches.find((r) => {
+        const val = (r.value || '').trim().toLowerCase();
+        const rid = r.id || '';
+        const lbl = rid ? document.querySelector(`label[for="${rid}"]`) : null;
+        const lblText = ((lbl ? lbl.innerText : '') || r.closest('label')?.innerText || r.parentElement?.innerText || '').trim().toLowerCase();
+        const eng = lblText.split('/')[0].trim();
+        return val === target || lblText === target || eng === target;
+      });
+      if (!chosen) {
+        pending.push(`${field}: select radio option manually`);
+        return;
+      }
+      if (!chosen.checked) {
+        chosen.click();
+        dispatchFieldEvents(chosen);
+      }
+      completedSet.add(field);
+      completedNow.push(field);
+      await reportProgress([field], []);
+      return;
+    }
+
+    const el = matches[0];
+    const tag = el.tagName.toLowerCase();
+    const itype = (el.getAttribute('type') || '').toLowerCase();
+
+    if (spec.type === 'file') {
+      if (itype !== 'file') {
+        pending.push(`${field}: expected file input`);
+        return;
+      }
+      const fileSpec = files[field];
+      if (!fileSpec || !fileSpec.base64) {
+        pending.push(`${field}: missing file payload`);
+        return;
+      }
+      if (force || !el.files || el.files.length === 0) {
+        const dt = new DataTransfer();
+        dt.items.add(base64ToFile(fileSpec));
+        el.files = dt.files;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(250);
+      }
+      uploadedSet.add(field);
+      completedSet.add(field);
+      completedNow.push(field);
+      await reportProgress([field], [field]);
+      return;
+    }
+
+    if (tag === 'select') {
+      const chosenOpt = matchSelectOption(el, value, field);
+      if (!chosenOpt) {
+        pending.push(`${field}: option requires manual selection`);
+        return;
+      }
+      const curText = el.options[el.selectedIndex]?.text?.trim() || '';
+      const hasPostback = (el.getAttribute('onchange') || '').includes('__doPostBack');
+      if (force || curText.toLowerCase() !== chosenOpt.text.trim().toLowerCase()) {
+        el.value = chosenOpt.value;
+        // Record progress BEFORE triggering ASP.NET __doPostBack so full reloads resume cleanly.
+        completedSet.add(field);
+        completedNow.push(field);
+        await reportProgress([field], []);
+        dispatchFieldEvents(el);
+        if (hasPostback) await sleep(200);
+      } else {
+        completedSet.add(field);
+        completedNow.push(field);
+        await reportProgress([field], []);
+      }
+
+      if (spec.wait_for_dependent) {
+        const depTarget = spec.wait_for_dependent === '#DdlAccCentre' ? (data.centre || '') : (data.district || '');
+        await waitForDependentSelect(spec.wait_for_dependent, depTarget, 15000);
+      }
+      if (spec.dismiss_modal) {
+        await dismissAlertModal(5000);
+      }
+      return;
+    }
+
+    if (itype === 'checkbox') {
+      if (spec.type !== 'checkbox') {
+        pending.push(`${field}: select manually`);
+        return;
+      }
+      const wantsChecked = typeof value === 'boolean' ? value : ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
+      if (!wantsChecked) return;
+      el.scrollIntoView({ block: 'center' });
+      completedSet.add(field);
+      completedNow.push(field);
+      await reportProgress([field], []);
+      if (!el.checked) {
+        el.click();
+        if (!el.checked) el.checked = true;
+        dispatchFieldEvents(el);
+        if (((el.getAttribute('onclick') || '') + (el.getAttribute('onchange') || '')).includes('__doPostBack')) {
+          await sleep(250);
+        }
+      }
+      return;
+    }
+
+    if (el.readOnly) {
+      pending.push(`${field}: read-only`);
+      return;
+    }
+    const maxLen = el.getAttribute('maxlength');
+    if (maxLen && /^\d+$/.test(maxLen) && String(value).length > parseInt(maxLen, 10)) {
+      pending.push(`${field}: value exceeds control length`);
+      return;
+    }
+    const cur = el.value || '';
+    if (!force && cur && cur.trim() !== String(value).trim()) {
+      pending.push(`${field}: existing value differs; retained`);
+      return;
+    }
+    if (force || cur.trim() !== String(value).trim()) {
+      el.value = String(value);
+      dispatchFieldEvents(el);
+    }
+    completedSet.add(field);
+    completedNow.push(field);
+    await reportProgress([field], []);
+  }
+
+  for (const [field, spec] of Object.entries(mapping)) {
+    let val = spec.type === 'file' ? files[field] : data[field];
+    if (val === undefined && spec.type === 'checkbox' && spec.default_checked) {
+      val = true;
+    }
+    if (!val) continue;
+    if (completedSet.has(field)) {
+      completedNow.push(field);
+      continue;
+    }
+    if (spec.type === 'file' && uploadedSet.has(field)) {
+      completedNow.push(field);
+      continue;
+    }
+    if (spec.type !== 'file') {
+      val = formatDateValue(val, spec.date_format);
+    }
+    if (isBatchableTextSpec(spec)) {
+      batchQueue.push({ field, spec, val });
+      continue;
+    }
+    await flushBatch();
+    await fillSingle(field, spec, val);
+  }
+  await flushBatch();
+
+  // Auto-scroll and focus CAPTCHA input (#txtcode)
+  const captchaSelectors = ['#txtcode', "input[name='txtcode']", "input[id*='captch' i]", "input[name*='captch' i]"];
+  for (const sel of captchaSelectors) {
+    const cEl = document.querySelector(sel);
+    if (cEl && isVisible(cEl) && !cEl.disabled) {
+      cEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cEl.focus();
+      break;
+    }
+  }
+
+  await chrome.runtime.sendMessage({
+    type: 'COMPLETE_RUN',
+    runId: run.runId,
+    ok: true,
+    completed: Array.from(completedSet),
+    pending,
+  });
+})();
