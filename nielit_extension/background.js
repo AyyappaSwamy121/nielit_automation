@@ -47,9 +47,17 @@ async function ensureRightPortalWindow(state, portalUrl, rightBounds) {
     } catch {
       // Ignore window resize restrictions cleanly.
     }
+    const curUrl = (existing.url || '').toLowerCase();
+    if (!curUrl.includes('nielit.') || curUrl.includes('error') || curUrl.includes('home.aspx')) {
+      try {
+        await chrome.tabs.update(existing.id, { url: portalUrl });
+      } catch {
+        // Fallback if tab closed concurrently.
+      }
+    }
     state.portalWindowId = existing.windowId;
     state.portalTabId = existing.id;
-    return existing;
+    return await tabExists(existing.id);
   }
 
   const createdWin = await chrome.windows.create({

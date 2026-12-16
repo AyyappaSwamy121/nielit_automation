@@ -2338,6 +2338,24 @@ class ChromeExtensionBridgeTests(TestCase):
         self.assertIn('chrome.webNavigation.onCompleted', bg_src)
         self.assertIn('chrome.tabs.onUpdated', bg_src)
 
+    def test_nielit_error_page_recovery_and_postback_serialization(self):
+        from .automation_session import _is_filled_or_confirmation_page
+
+        err_page = MagicMock()
+        err_page.frames = []
+        err_page.inner_text.return_value = (
+            'Error! Error occured during the execution of last request:Please go to home page and try again. '
+            'Return to the Home Page'
+        )
+        self.assertTrue(_is_filled_or_confirmation_page(err_page, '#DdlAccState'))
+
+        filler_src = (settings.BASE_DIR / 'nielit_extension' / 'portal_filler.js').read_text(encoding='utf-8')
+        self.assertIn('error occured during the execution', filler_src)
+        self.assertIn('please go to home page and try again', filler_src)
+        self.assertIn('waitForPageSettled', filler_src)
+        self.assertIn('isAlreadyPopulatedInDom', filler_src)
+
+
 
 
 

@@ -765,7 +765,9 @@ def fill_fields(page, data, files, mapping, uploaded_files=None, filled_fields=N
                 current_text = element.evaluate('(e) => e.options[e.selectedIndex]?.text?.trim() || ""')
                 if force or current_text.casefold() != chosen_option.strip().casefold():
                     onchange = element.get_attribute('onchange') or ''
-                    expects_postback = '__doPostBack' in onchange
+                    expects_postback = '__doPostBack' in onchange and (
+                        not spec.get('wait_for_dependent') or field == 'centre_state'
+                    )
                     _perform_with_postback(
                         frame,
                         lambda: element.select_option(label=chosen_option, timeout=3000),

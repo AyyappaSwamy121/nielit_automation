@@ -235,6 +235,18 @@
   const run = resp && resp.activeRun;
   if (!run || run.done) return;
 
+  const bodyLowerNow = (document.body?.innerText || '').toLowerCase();
+  const isErrorOrDonePage =
+    bodyLowerNow.includes('error occured during the execution') ||
+    bodyLowerNow.includes('please go to home page and try again') ||
+    bodyLowerNow.includes('return to the home page') ||
+    bodyLowerNow.includes('registration successful') ||
+    bodyLowerNow.includes('print application');
+  if (isErrorOrDonePage) {
+    await chrome.runtime.sendMessage({ type: 'NAVIGATE_PORTAL_BASE', runId: run.runId, url: run.payload.portal_url });
+    return;
+  }
+
   const isFormFrame = Boolean(document.querySelector('#DdlAccState'));
   const isTopWindow = window === window.top;
 
@@ -332,6 +344,28 @@
   // Inside registration form frame (#DdlAccState present)
   if (window.__nielitFillingRunId === run.runId) return;
   window.__nielitFillingRunId = run.runId;
+
+  // Dismiss Accreditation Alert modal immediately if present after a postback reload
+  if (document.querySelector('#PopUpPanel, #CancleBtn')) {
+    await dismissAlertModal(3000);
+  }
+
+  let unloading = false;
+  const markUnloading = () => {
+    unloading = true;
+  };
+  window.addEventListener('beforeunload', markUnloading, { once: true });
+  window.addEventListener('pagehide', markUnloading, { once: true });
+
+  async function waitForPageSettled(maxWaitMs = 12000, doneCondition = null) {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      if (unloading) return 'reloading';
+      if (doneCondition && doneCondition()) return 'ready';
+      await sleep(100);
+    }
+    return unloading ? 'reloading' : 'ready';
+  }
 
   const { mapping = {}, data = {}, files = {} } = run.payload;
   const completedSet = new Set(run.completedFields || []);
@@ -480,9 +514,20 @@
         const dt = new DataTransfer();
         dt.items.add(base64ToFile(fileSpec));
         el.files = dt.files;
+        uploadedSet.add(field);
+        completedSet.add(field);
+        completedNow.push(field);
+        await reportProgress([field], [field]);
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
-        await sleep(250);
+        // Wait for ASP.NET full-document upload postback (#UploadPhoto/#UploadSignature/#UploadThumb)
+        // so consecutive uploads never collide on server __VIEWSTATE.
+        const postState = await waitForPageSettled(12000);
+        if (postState === 'reloading') {
+          window.__nielitAbortedForReload = true;
+          return;
+        }
+        return;
       }
       uploadedSet.add(field);
       completedSet.add(field);
@@ -499,6 +544,8 @@
       }
       const curText = el.options[el.selectedIndex]?.text?.trim() || '';
       const hasPostback = (el.getAttribute('onchange') || '').includes('__doPostBack');
+      const isFullReloadSelect = hasPostback && !spec.wait_for_dependent;
+      const isAccStatePostback = field === 'centre_state' && hasPostback;
       if (force || curText.toLowerCase() !== chosenOpt.text.trim().toLowerCase()) {
         el.value = chosenOpt.value;
         // Record progress BEFORE triggering ASP.NET __doPostBack so full reloads resume cleanly.
@@ -506,7 +553,28 @@
         completedNow.push(field);
         await reportProgress([field], []);
         dispatchFieldEvents(el);
-        if (hasPostback) await sleep(200);
+        if (isAccStatePostback) {
+          const postState = await waitForPageSettled(12000, () => {
+            const depEl = document.querySelector('#DdlAccCentre');
+            if (!depEl) return false;
+            return Array.from(depEl.options || []).some((o) => normCompact(o.text).includes(normCompact(data.centre || 'IT/2026')));
+          });
+          if (postState === 'reloading') {
+            window.__nielitAbortedForReload = true;
+            return;
+          }
+        } else if (isFullReloadSelect) {
+          const postState = await waitForPageSettled(12000, () => {
+            if (spec.dismiss_modal && document.querySelector('#PopUpPanel, #CancleBtn')) return true;
+            return false;
+          });
+          if (postState === 'reloading') {
+            window.__nielitAbortedForReload = true;
+            return;
+          }
+        } else if (hasPostback) {
+          await sleep(150);
+        }
       } else {
         completedSet.add(field);
         completedNow.push(field);
@@ -530,16 +598,34 @@
       }
       const wantsChecked = typeof value === 'boolean' ? value : ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
       if (!wantsChecked) return;
+      if (field === 'same_as_permanent_address' && data.district) {
+        const pDist = document.querySelector('#ddlPdistrict');
+        if (pDist && (pDist.options[pDist.selectedIndex]?.text?.trim() || '').startsWith('--')) {
+          await waitForDependentSelect('#ddlPdistrict', data.district, 5000);
+          const distOpt = matchSelectOption(pDist, data.district, 'district');
+          if (distOpt) {
+            pDist.value = distOpt.value;
+            dispatchFieldEvents(pDist);
+            await sleep(100);
+          }
+        }
+      }
       el.scrollIntoView({ block: 'center' });
       completedSet.add(field);
       completedNow.push(field);
       await reportProgress([field], []);
       if (!el.checked) {
+        const hasChkPostback = ((el.getAttribute('onclick') || '') + (el.getAttribute('onchange') || '')).includes('__doPostBack');
         el.click();
         if (!el.checked) el.checked = true;
-        dispatchFieldEvents(el);
-        if (((el.getAttribute('onclick') || '') + (el.getAttribute('onchange') || '')).includes('__doPostBack')) {
-          await sleep(250);
+        if (!hasChkPostback) {
+          dispatchFieldEvents(el);
+        } else {
+          const postState = await waitForPageSettled(12000);
+          if (postState === 'reloading') {
+            window.__nielitAbortedForReload = true;
+            return;
+          }
         }
       }
       return;
@@ -568,31 +654,59 @@
     await reportProgress([field], []);
   }
 
+  function isAlreadyPopulatedInDom(field, spec, val) {
+    if (spec.type === 'file') {
+      return uploadedSet.has(field);
+    }
+    const matches = findElementBySpec(spec);
+    if (!matches.length) return false;
+    if (matches.length > 1) {
+      return completedSet.has(field);
+    }
+    const el = matches[0];
+    const tag = el.tagName.toLowerCase();
+    const itype = (el.getAttribute('type') || 'text').toLowerCase();
+    if (tag === 'select') {
+      const chosen = matchSelectOption(el, val, field);
+      const cur = el.options[el.selectedIndex]?.text?.trim() || '';
+      return Boolean(chosen && cur.toLowerCase() === chosen.text.trim().toLowerCase());
+    }
+    if (itype === 'checkbox') {
+      return Boolean(el.checked);
+    }
+    const curVal = (el.value || '').trim();
+    return Boolean(curVal && curVal === String(val).trim());
+  }
+
   for (const [field, spec] of Object.entries(mapping)) {
+    if (window.__nielitAbortedForReload || unloading) return;
     let val = spec.type === 'file' ? files[field] : data[field];
     if (val === undefined && spec.type === 'checkbox' && spec.default_checked) {
       val = true;
     }
     if (!val) continue;
-    if (completedSet.has(field)) {
-      completedNow.push(field);
-      continue;
+    if (spec.type !== 'file') {
+      val = formatDateValue(val, spec.date_format);
     }
     if (spec.type === 'file' && uploadedSet.has(field)) {
       completedNow.push(field);
       continue;
     }
-    if (spec.type !== 'file') {
-      val = formatDateValue(val, spec.date_format);
+    if (!force && completedSet.has(field) && isAlreadyPopulatedInDom(field, spec, val)) {
+      completedNow.push(field);
+      continue;
     }
     if (isBatchableTextSpec(spec)) {
       batchQueue.push({ field, spec, val });
       continue;
     }
     await flushBatch();
+    if (window.__nielitAbortedForReload || unloading) return;
     await fillSingle(field, spec, val);
+    if (window.__nielitAbortedForReload || unloading) return;
   }
   await flushBatch();
+  if (window.__nielitAbortedForReload || unloading) return;
 
   // Auto-scroll and focus CAPTCHA input (#txtcode)
   const captchaSelectors = ['#txtcode', "input[name='txtcode']", "input[id*='captch' i]", "input[name*='captch' i]"];

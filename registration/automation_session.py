@@ -111,7 +111,17 @@ def _is_filled_or_confirmation_page(page, anchor_selector):
         return True
     try:
         body = (page.inner_text('body') or '').lower()
-        if any(tok in body for tok in ('application number', 'registration successful', 'print application')):
+        if any(
+            tok in body
+            for tok in (
+                'application number',
+                'registration successful',
+                'print application',
+                'error occured during the execution',
+                'please go to home page and try again',
+                'return to the home page',
+            )
+        ):
             return True
     except Exception:
         pass
