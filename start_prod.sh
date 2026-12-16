@@ -10,6 +10,7 @@ fi
 
 PORT="${PORT:-8000}"
 BIND_ADDR="${BIND_ADDR:-0.0.0.0:$PORT}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$PWD/local_data/ms-playwright}"
 HEADLESS_LC="$(printf '%s' "${PORTAL_HEADLESS:-false}" | tr '[:upper:]' '[:lower:]')"
 DISPLAY_MODE_LC="$(printf '%s' "${PORTAL_DISPLAY_MODE:-headed}" | tr '[:upper:]' '[:lower:]')"
 
