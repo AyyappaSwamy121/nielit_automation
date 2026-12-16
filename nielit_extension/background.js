@@ -105,115 +105,137 @@ async function notifyDeskTab(deskTabId, payload) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
-    const state = await loadState();
+    try {
+      const state = await loadState();
 
-    if (msg.type === 'GET_EXT_STATUS') {
-      const existing = await tabExists(state.portalTabId);
-      sendResponse({
-        browserOpen: Boolean(existing),
-        currentCandidateId: state.activeRun ? state.activeRun.candidateId : null,
-      });
-      return;
-    }
-
-    if (msg.type === 'LAUNCH_AND_FILL') {
-      const bounds = splitBounds(msg.screen);
-      if (sender.tab) {
-        state.deskTabId = sender.tab.id;
-        state.deskWindowId = sender.tab.windowId;
-        try {
-          await chrome.windows.update(sender.tab.windowId, bounds.left);
-        } catch {
-          // Ignore if OS denies move.
-        }
-      }
-
-      const p = msg.payload || {};
-      const runId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const sameCandidate =
-        state.activeRun &&
-        Number(state.activeRun.candidateId) === Number(p.candidate_id) &&
-        !msg.force;
-
-      state.activeRun = {
-        runId,
-        candidateId: p.candidate_id,
-        payload: p,
-        force: Boolean(msg.force),
-        completedFields: sameCandidate ? state.activeRun.completedFields || [] : [],
-        uploadedFiles: sameCandidate ? state.activeRun.uploadedFiles || [] : [],
-        done: false,
-        completeUrl: msg.completeUrl || '',
-      };
-
-      const tab = await ensureRightPortalWindow(state, p.portal_url, bounds.right);
-      await saveState(state);
-
-      if (tab && tab.status === 'complete' && tab.url && tab.url.startsWith('https://')) {
-        scheduleReinject(tab.id, 100);
-      }
-      sendResponse({ ok: true, runId, tabId: tab ? tab.id : null });
-      return;
-    }
-
-    if (msg.type === 'GET_ACTIVE_RUN') {
-      const tabId = sender.tab ? sender.tab.id : null;
-      if (!state.activeRun || state.activeRun.done || (tabId && state.portalTabId && tabId !== state.portalTabId)) {
-        sendResponse({ activeRun: null });
+      if (msg.type === 'GET_EXT_STATUS') {
+        const existing = await tabExists(state.portalTabId);
+        sendResponse({
+          browserOpen: Boolean(existing),
+          currentCandidateId: state.activeRun ? state.activeRun.candidateId : null,
+        });
         return;
       }
-      sendResponse({ activeRun: state.activeRun });
-      return;
-    }
 
-    if (msg.type === 'MARK_PROGRESS') {
-      if (state.activeRun && state.activeRun.runId === msg.runId) {
-        const comp = new Set(state.activeRun.completedFields || []);
-        for (const f of msg.completedFields || []) comp.add(f);
-        const upl = new Set(state.activeRun.uploadedFiles || []);
-        for (const f of msg.uploadedFiles || []) upl.add(f);
-        state.activeRun.completedFields = Array.from(comp);
-        state.activeRun.uploadedFiles = Array.from(upl);
+      if (msg.type === 'LAUNCH_AND_FILL') {
+        const bounds = splitBounds(msg.screen);
+        if (sender.tab) {
+          state.deskTabId = sender.tab.id;
+          state.deskWindowId = sender.tab.windowId;
+          try {
+            await chrome.windows.update(sender.tab.windowId, bounds.left);
+          } catch {
+            // Ignore if OS denies move.
+          }
+        }
+
+        const p = msg.payload || {};
+        const runId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const sameCandidate =
+          state.activeRun &&
+          Number(state.activeRun.candidateId) === Number(p.candidate_id) &&
+          !msg.force;
+
+        state.activeRun = {
+          runId,
+          candidateId: p.candidate_id,
+          payload: p,
+          force: Boolean(msg.force),
+          completedFields: sameCandidate ? state.activeRun.completedFields || [] : [],
+          uploadedFiles: sameCandidate ? state.activeRun.uploadedFiles || [] : [],
+          errorResetCount: 0,
+          done: false,
+          completeUrl: msg.completeUrl || '',
+        };
+
+        const tab = await ensureRightPortalWindow(state, p.portal_url, bounds.right);
         await saveState(state);
-      }
-      sendResponse({ ok: true });
-      return;
-    }
 
-    if (msg.type === 'NAVIGATE_PORTAL_BASE') {
-      if (state.activeRun && state.activeRun.runId === msg.runId && state.portalTabId) {
-        state.activeRun.completedFields = [];
-        state.activeRun.uploadedFiles = [];
-        state.activeRun.done = false;
-        await saveState(state);
-        await chrome.tabs.update(state.portalTabId, { url: msg.url });
+        if (tab && tab.status === 'complete' && tab.url && tab.url.startsWith('https://')) {
+          scheduleReinject(tab.id, 120);
+        }
+        sendResponse({ ok: true, runId, tabId: tab ? tab.id : null });
+        return;
       }
-      sendResponse({ ok: true });
-      return;
-    }
 
-    if (msg.type === 'COMPLETE_RUN') {
-      if (state.activeRun && state.activeRun.runId === msg.runId && !state.activeRun.done) {
-        state.activeRun.done = true;
-        const comp = new Set(state.activeRun.completedFields || []);
-        for (const f of msg.completed || []) comp.add(f);
-        state.activeRun.completedFields = Array.from(comp);
-        await saveState(state);
-        await notifyDeskTab(state.deskTabId, {
-          type: 'PORTAL_FILL_FINISHED',
-          candidateId: state.activeRun.candidateId,
-          ok: Boolean(msg.ok),
-          completed: msg.completed || [],
-          pending: msg.pending || [],
-          error: msg.error || '',
-          completeUrl: state.activeRun.completeUrl || '',
-        });
+      if (msg.type === 'GET_ACTIVE_RUN') {
+        const tabId = sender.tab ? sender.tab.id : null;
+        if (!state.activeRun || state.activeRun.done || (tabId && state.portalTabId && tabId !== state.portalTabId)) {
+          sendResponse({ activeRun: null });
+          return;
+        }
+        sendResponse({ activeRun: state.activeRun });
+        return;
       }
-      sendResponse({ ok: true });
-      return;
-    }
 
-    sendResponse({ ok: false });
+      if (msg.type === 'MARK_PROGRESS') {
+        if (state.activeRun && state.activeRun.runId === msg.runId) {
+          const comp = new Set(state.activeRun.completedFields || []);
+          for (const f of msg.completedFields || []) comp.add(f);
+          const upl = new Set(state.activeRun.uploadedFiles || []);
+          for (const f of msg.uploadedFiles || []) upl.add(f);
+          state.activeRun.completedFields = Array.from(comp);
+          state.activeRun.uploadedFiles = Array.from(upl);
+          await saveState(state);
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'NAVIGATE_PORTAL_BASE') {
+        if (state.activeRun && state.activeRun.runId === msg.runId && state.portalTabId) {
+          const resets = Number(state.activeRun.errorResetCount || 0);
+          if (msg.isErrorRecovery && resets >= 1) {
+            state.activeRun.done = true;
+            await saveState(state);
+            await notifyDeskTab(state.deskTabId, {
+              type: 'PORTAL_FILL_FINISHED',
+              candidateId: state.activeRun.candidateId,
+              ok: false,
+              completed: state.activeRun.completedFields || [],
+              pending: [],
+              error: 'NIELIT portal returned an error page twice; stopped automatically to prevent repeated filling.',
+              completeUrl: state.activeRun.completeUrl || '',
+            });
+            sendResponse({ ok: false, stopped: true });
+            return;
+          }
+          state.activeRun.completedFields = [];
+          state.activeRun.uploadedFiles = [];
+          state.activeRun.errorResetCount = msg.isErrorRecovery ? resets + 1 : resets;
+          state.activeRun.done = false;
+          await saveState(state);
+          await chrome.tabs.update(state.portalTabId, { url: msg.url });
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'COMPLETE_RUN') {
+        if (state.activeRun && state.activeRun.runId === msg.runId && !state.activeRun.done) {
+          state.activeRun.done = true;
+          const comp = new Set(state.activeRun.completedFields || []);
+          for (const f of msg.completed || []) comp.add(f);
+          state.activeRun.completedFields = Array.from(comp);
+          await saveState(state);
+          await notifyDeskTab(state.deskTabId, {
+            type: 'PORTAL_FILL_FINISHED',
+            candidateId: state.activeRun.candidateId,
+            ok: Boolean(msg.ok),
+            completed: msg.completed || [],
+            pending: msg.pending || [],
+            error: msg.error || '',
+            completeUrl: state.activeRun.completeUrl || '',
+          });
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      sendResponse({ ok: false });
+    } catch (err) {
+      sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+    }
   })();
   return true;
 });

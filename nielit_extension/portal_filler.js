@@ -139,16 +139,27 @@
       for (const sel of closeSelectors) {
         const btn = document.querySelector(sel);
         if (btn && isVisible(btn) && /close/i.test(btn.value || btn.innerText || '')) {
+          // Wait briefly for ASP.NET Sys.Application ModalPopupExtender initialization
+          await sleep(200);
+          if (!isVisible(btn)) return true;
           btn.click();
-          await sleep(150);
+          const hideDeadline = Date.now() + 2500;
+          while (Date.now() < hideDeadline) {
+            if (unloading) return true;
+            const panel = document.querySelector('#PopUpPanel');
+            if (!isVisible(btn) && (!panel || !isVisible(panel))) return true;
+            await sleep(80);
+          }
           return true;
         }
       }
       const fallbackBtn = Array.from(document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"]'))
         .find((b) => isVisible(b) && (b.innerText || b.value || '').trim().toLowerCase() === 'close');
       if (fallbackBtn) {
+        await sleep(200);
+        if (!isVisible(fallbackBtn)) return true;
         fallbackBtn.click();
-        await sleep(150);
+        await sleep(250);
         return true;
       }
       await sleep(80);
@@ -236,14 +247,20 @@
   if (!run || run.done) return;
 
   const bodyLowerNow = (document.body?.innerText || '').toLowerCase();
-  const isErrorOrDonePage =
+  const isErrorPage =
     bodyLowerNow.includes('error occured during the execution') ||
     bodyLowerNow.includes('please go to home page and try again') ||
-    bodyLowerNow.includes('return to the home page') ||
+    bodyLowerNow.includes('return to the home page');
+  const isDonePage =
     bodyLowerNow.includes('registration successful') ||
     bodyLowerNow.includes('print application');
-  if (isErrorOrDonePage) {
-    await chrome.runtime.sendMessage({ type: 'NAVIGATE_PORTAL_BASE', runId: run.runId, url: run.payload.portal_url });
+  if (isErrorPage || isDonePage) {
+    await chrome.runtime.sendMessage({
+      type: 'NAVIGATE_PORTAL_BASE',
+      runId: run.runId,
+      url: run.payload.portal_url,
+      isErrorRecovery: isErrorPage,
+    });
     return;
   }
 
@@ -345,17 +362,20 @@
   if (window.__nielitFillingRunId === run.runId) return;
   window.__nielitFillingRunId = run.runId;
 
-  // Dismiss Accreditation Alert modal immediately if present after a postback reload
-  if (document.querySelector('#PopUpPanel, #CancleBtn')) {
-    await dismissAlertModal(3000);
-  }
-
   let unloading = false;
   const markUnloading = () => {
     unloading = true;
   };
   window.addEventListener('beforeunload', markUnloading, { once: true });
   window.addEventListener('pagehide', markUnloading, { once: true });
+
+  // Dismiss Accreditation Alert modal immediately if VISIBLE after a postback reload
+  const popupPanelEl = document.querySelector('#PopUpPanel');
+  const cancelBtnEl = document.querySelector('#CancleBtn');
+  if ((popupPanelEl && isVisible(popupPanelEl)) || (cancelBtnEl && isVisible(cancelBtnEl))) {
+    await dismissAlertModal(4000);
+    if (unloading) return;
+  }
 
   async function waitForPageSettled(maxWaitMs = 12000, doneCondition = null) {
     const deadline = Date.now() + maxWaitMs;
@@ -393,17 +413,18 @@
     });
   }
 
-  // Salutation from gender
-  const genderStr = String(data.gender || '').trim().toLowerCase();
-  const salTarget = { male: 'mr.', female: 'ms.', transgender: 'others' }[genderStr];
-  const salEl = document.querySelector('#ddlSalutaionName');
-  if (salEl && isVisible(salEl) && !salEl.disabled && salTarget) {
-    const curSal = salEl.options[salEl.selectedIndex]?.text?.trim() || '';
-    if (curSal.startsWith('--')) {
-      const mOpt = Array.from(salEl.options).find((o) => o.text.split('/')[0].trim().toLowerCase() === salTarget);
-      if (mOpt) {
-        salEl.value = mOpt.value;
-        dispatchFieldEvents(salEl);
+  function ensureSalutationFromGender() {
+    const genderStr = String(data.gender || '').trim().toLowerCase();
+    const salTarget = { male: 'mr.', female: 'ms.', transgender: 'others' }[genderStr];
+    const salEl = document.querySelector('#ddlSalutaionName');
+    if (salEl && isVisible(salEl) && !salEl.disabled && salTarget) {
+      const curSal = salEl.options[salEl.selectedIndex]?.text?.trim() || '';
+      if (curSal.startsWith('--')) {
+        const mOpt = Array.from(salEl.options).find((o) => o.text.split('/')[0].trim().toLowerCase() === salTarget);
+        if (mOpt) {
+          salEl.value = mOpt.value;
+          dispatchFieldEvents(salEl);
+        }
       }
     }
   }
@@ -461,9 +482,13 @@
         if (disabledMatch && matchSelectOption(disabledMatch, value, field)) {
           const curDisabledText = disabledMatch.options[disabledMatch.selectedIndex]?.text?.trim() || '';
           if (curDisabledText && !curDisabledText.startsWith('--')) {
-            completedSet.add(field);
-            completedNow.push(field);
-            await reportProgress([field], []);
+            if (!completedSet.has(field)) {
+              completedSet.add(field);
+              completedNow.push(field);
+              await reportProgress([field], []);
+            } else {
+              completedNow.push(field);
+            }
             return;
           }
         }
@@ -556,7 +581,7 @@
         if (isAccStatePostback) {
           const postState = await waitForPageSettled(12000, () => {
             const depEl = document.querySelector('#DdlAccCentre');
-            if (!depEl) return false;
+            if (!depEl || depEl.disabled || !isVisible(depEl)) return false;
             return Array.from(depEl.options || []).some((o) => normCompact(o.text).includes(normCompact(data.centre || 'IT/2026')));
           });
           if (postState === 'reloading') {
@@ -564,13 +589,25 @@
             return;
           }
         } else if (isFullReloadSelect) {
+          // Never exit early unless the postback is complete or a visible Alert modal appeared
           const postState = await waitForPageSettled(12000, () => {
-            if (spec.dismiss_modal && document.querySelector('#PopUpPanel, #CancleBtn')) return true;
-            return false;
+            if (!spec.dismiss_modal) return false;
+            const cBtn = document.querySelector('#CancleBtn');
+            const pPanel = document.querySelector('#PopUpPanel');
+            return Boolean((cBtn && isVisible(cBtn)) || (pPanel && isVisible(pPanel)));
           });
           if (postState === 'reloading') {
             window.__nielitAbortedForReload = true;
             return;
+          }
+          // Wait an extra beat if modal did not unload the page yet
+          if (spec.dismiss_modal) {
+            const cBtn = document.querySelector('#CancleBtn');
+            const pPanel = document.querySelector('#PopUpPanel');
+            if (!(cBtn && isVisible(cBtn)) && !(pPanel && isVisible(pPanel))) {
+              window.__nielitAbortedForReload = true;
+              return;
+            }
           }
         } else if (hasPostback) {
           await sleep(150);
@@ -695,6 +732,9 @@
     if (!force && completedSet.has(field) && isAlreadyPopulatedInDom(field, spec, val)) {
       completedNow.push(field);
       continue;
+    }
+    if (field === 'name') {
+      ensureSalutationFromGender();
     }
     if (isBatchableTextSpec(spec)) {
       batchQueue.push({ field, spec, val });
