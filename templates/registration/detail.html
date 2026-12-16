@@ -1,0 +1,350 @@
+{% extends 'base.html' %}{% block content %}
+<div class="heading">
+  <div>
+    <h2>{{ a.name }}</h2>
+    <p>Record {{ a.id }} · {{ a.source_sheet }}, row {{ a.source_row }} · Admission: {{ a.admission }}</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+    <span id="applicant-status-badge" class="status {{ a.status|slugify }}">{{ a.status }}</span>
+    {% if next_candidate %}
+    <a class="button secondary" href="{% url 'detail' next_candidate.id %}">Next Candidate &rarr;</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="split">
+  <section class="panel">
+    <h3>Applicant information</h3>
+    <form id="candidate-info-form" method="post">
+      {% csrf_token %}
+      <fieldset {% if a.status == 'In progress' or a.status == 'Filled' or a.status == 'Submitted' %}disabled{% endif %}>
+        <div class="formgrid">
+          {% for k,label,value,is_missing in fields %}
+          <label{% if is_missing %} class="field-missing"{% endif %}>{{ label }}{% if is_missing %} <small class="missing-tag">(Missing / Invalid)</small>{% endif %}
+            {% if k == 'address' %}
+            <textarea name="{{ k }}" rows="3">{{ value }}</textarea>
+            {% else %}
+            <input name="{{ k }}" value="{{ value }}" autocomplete="off">
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+        {% if a.data.import_conflicts %}
+        <label class="check"><input type="checkbox" name="resolve_conflicts"> I have verified and resolved the source conflicts.</label>
+        {% endif %}
+        <button>Save and validate</button>
+      </fieldset>
+    </form>
+  </section>
+
+  <aside>
+    <section class="panel">
+      <h3>Validation</h3>
+      {% if a.issues %}
+      <ul class="issues">
+        {% for issue in a.issues %}<li>{{ issue }}</li>{% endfor %}
+      </ul>
+      {% else %}
+      <p>No local validation issues.</p>
+      {% endif %}
+      <h4>Address preview (30 characters each)</h4>
+      {% for line in lines %}
+      <div class="address">{{ line|default:'—' }}</div>
+      {% empty %}
+      <p>Address requires correction.</p>
+      {% endfor %}
+    </section>
+
+    <section class="panel">
+      <h3>Documents</h3>
+      <p>Photo, Signature, and Left Thumb are fetched, resized, and verified automatically from the candidate's Google Drive URLs.</p>
+      <div class="doc-cards">
+        {% for card in doc_cards %}
+        <div class="doc-card">
+          <div class="doc-card-head">
+            <strong>{{ card.label }}</strong>
+            {% if card.source == 'drive' %}
+            <span class="status ready">Auto-fetched from Drive &#10003;</span>
+            {% elif card.source == 'manual' %}
+            <span class="status in-progress">Manual override &#10003;</span>
+            {% else %}
+            <span class="status review">Missing</span>
+            {% endif %}
+          </div>
+          {% if card.doc %}
+          <div class="doc-thumb-wrap">
+            <img src="{% url 'document' card.doc.id %}?inline=1" alt="{{ card.label }} preview" class="doc-thumb">
+            <div>
+              <small>{{ card.size_kb }} KB</small><br>
+              <a href="{% url 'document' card.doc.id %}">Download</a>
+            </div>
+          </div>
+          {% endif %}
+          {% if card.error %}
+          <div class="notice error" style="margin:8px 0 0;padding:8px 10px;font-size:12px;">{{ card.error }}</div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      {% for doc in other_docs %}
+      <p><a href="{% url 'document' doc.id %}">{{ doc.kind }}</a> · attached</p>
+      {% endfor %}
+
+      {% if a.status != 'Submitted' and a.status != 'In progress' and a.status != 'Filled' %}
+      <form method="post" action="{% url 'sync_drive' a.id %}" style="margin:10px 0 12px;">
+        {% csrf_token %}
+        <button type="submit" class="secondary">Re-Sync from Drive</button>
+      </form>
+      <details class="manual-override">
+        <summary>Manual Override (only if Drive link fails)</summary>
+        <form method="post" enctype="multipart/form-data" action="{% url 'attach' a.id %}" style="margin-top:10px;">
+          {% csrf_token %}
+          <label>Type<select name="kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select></label>
+          <label>File<input type="file" name="document" accept="image/*,.pdf" required></label>
+          <button>Attach</button>
+        </form>
+      </details>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <h3 style="margin:0;">Portal registration</h3>
+        <span id="session-status-badge" class="status {% if session_snapshot.browser_open %}ready{% else %}review{% endif %}">
+          {% if session_snapshot.browser_open %}Browser Ready (Shared Session){% else %}Not Launched{% endif %}
+        </span>
+      </div>
+      <p>Opens the official NIELIT portal in a shared split-screen browser on the right half. Complete OTP, CAPTCHA, login, and final submission manually.</p>
+      {% if a.status == 'Submitted' %}
+      <p>Application: {{ a.application_number }}</p>
+      {% elif a.issues %}
+      <div class="notice error">Complete the highlighted missing fields above, save, and then click 'Fill Portal Form Now' to populate the right-hand portal.</div>
+      <ul class="issues">
+        {% for issue in a.issues %}<li>{{ issue }}</li>{% endfor %}
+      </ul>
+      <label class="check"><input type="checkbox" name="verified_checkbox" disabled> I have verified all candidate details and documents.</label>
+      <button type="button" disabled>Fill Portal Form Now</button>
+      {% elif a.status == 'In progress' or a.status == 'Filled' %}
+      <div id="automation-status" class="notice" data-poll-url="{% if a.status == 'In progress' %}{% url 'automation_status' a.id %}{% endif %}" data-status-url="{% url 'automation_status' a.id %}">
+        {% if session_snapshot.form_state == 'AWAITING_PREREQUISITES' and session_snapshot.last_error %}
+        {{ session_snapshot.last_error }}
+        {% elif a.status == 'In progress' %}
+        Launching NIELIT Portal on right half...
+        {% else %}
+        Portal fields filled{% if latest_fill and latest_fill.detail %} ({{ latest_fill.detail }}){% endif %}. Review on the right half, complete CAPTCHA/submission, and record the application number below.
+        {% endif %}
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <form id="fill-now-form" action="{% url 'fill_now' a.id %}" method="post" style="margin:0;">
+          {% csrf_token %}
+          <input type="hidden" name="force" id="fill-force-input" value="0">
+          <button type="submit" id="fill-now-btn">Auto-Fill Details Now</button>
+        </form>
+        <span id="fill-complete-badge" class="status filled" {% if a.status != 'Filled' %}hidden{% endif %}>Details &amp; Images Filled &#10003;</span>
+        <button type="button" id="force-fill-btn" class="secondary" {% if a.status != 'Filled' %}hidden{% endif %}>Re-Fill (Force)</button>
+      </div>
+      {% if not session_snapshot.browser_open or session_snapshot.current_candidate_id != a.id %}
+      <form id="automate-form" action="{% url 'save_and_fill_portal' a.id %}" method="post" data-status-url="{% url 'automation_status' a.id %}" style="margin-bottom:12px;">
+        {% csrf_token %}
+        <input type="hidden" name="screen_width" id="screen-width-input">
+        <input type="hidden" name="screen_height" id="screen-height-input">
+        <label class="check"><input type="checkbox" id="verified-checkbox" name="verified_checkbox" required> I have verified all candidate details and documents.</label>
+        <button type="submit" id="automate-btn" disabled>Launch / Fill Portal Form Now</button>
+      </form>
+      {% endif %}
+      <form action="{% url 'reconcile' a.id %}" method="post">
+        {% csrf_token %}
+        <label>Official application number<input name="number"></label>
+        <label class="check"><input type="checkbox" name="confirmed"> Confirmed on portal</label>
+        <button>Mark Submitted</button>
+      </form>
+      <form action="{% url 'reconcile' a.id %}" method="post">
+        {% csrf_token %}
+        <label class="check"><input type="checkbox" name="not_submitted" required> I checked the portal and no submission exists.</label>
+        <button class="secondary">Unlock for retry</button>
+      </form>
+      {% else %}
+      {% if a.status == 'Failed' and latest_failure %}
+      <div class="notice error">Previous automation failed: {{ latest_failure.detail }}</div>
+      {% endif %}
+      <form id="automate-form" action="{% url 'save_and_fill_portal' a.id %}" method="post" data-status-url="{% url 'automation_status' a.id %}">
+        {% csrf_token %}
+        <input type="hidden" name="screen_width" id="screen-width-input">
+        <input type="hidden" name="screen_height" id="screen-height-input">
+        <label class="check"><input type="checkbox" id="verified-checkbox" name="verified_checkbox" required> I have verified all candidate details and documents.</label>
+        <button type="submit" id="automate-btn" disabled>Launch / Fill Portal Form Now</button>
+        <div id="automation-status" class="notice" hidden></div>
+      </form>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <h3>Activity</h3>
+      {% for event in a.activity.all %}
+      <p>{{ event.created|date:'d M H:i' }} · {{ event.event }} {{ event.detail }}</p>
+      {% empty %}
+      <p>No activity yet.</p>
+      {% endfor %}
+    </section>
+  </aside>
+</div>
+
+<script>
+(function () {
+  const form = document.getElementById('automate-form');
+  const checkbox = document.getElementById('verified-checkbox');
+  const btn = document.getElementById('automate-btn');
+  const statusBox = document.getElementById('automation-status');
+  const badge = document.getElementById('applicant-status-badge');
+
+  function setStatusText(text, isError) {
+    if (!statusBox) return;
+    statusBox.hidden = false;
+    statusBox.textContent = text;
+    statusBox.className = isError ? 'notice error' : 'notice';
+  }
+
+  function pollStatus(url) {
+    if (!url) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (badge && data.status) {
+          badge.textContent = data.status;
+          badge.className = 'status ' + data.status.toLowerCase().replace(/\s+/g, '-');
+        }
+        if (data.form_state === 'AWAITING_PREREQUISITES') {
+          clearInterval(timer);
+          setStatusText(data.last_error || 'Finish portal navigation manually on the right and click Auto-Fill Details Now.', false);
+          if (btn && checkbox) btn.disabled = !checkbox.checked;
+        } else if (data.status === 'Filled' || data.status === 'Submitted') {
+          clearInterval(timer);
+          window.location.reload();
+        } else if (data.status === 'Failed') {
+          clearInterval(timer);
+          setStatusText('Automation failed: ' + (data.detail || 'Check activity log.'), true);
+          if (btn && checkbox) btn.disabled = !checkbox.checked;
+        }
+      } catch (err) {
+        // Keep polling softly on transient errors.
+      }
+    }, 1500);
+  }
+
+  if (statusBox && statusBox.dataset.pollUrl) {
+    pollStatus(statusBox.dataset.pollUrl);
+  }
+
+  const fillNowForm = document.getElementById('fill-now-form');
+  const fillNowBtn = document.getElementById('fill-now-btn');
+  const forceFillBtn = document.getElementById('force-fill-btn');
+  const forceInput = document.getElementById('fill-force-input');
+  const fillCompleteBadge = document.getElementById('fill-complete-badge');
+
+  async function submitFillRequest(isForce) {
+    if (!fillNowForm || !fillNowBtn) return;
+    if (forceInput) forceInput.value = isForce ? '1' : '0';
+    fillNowBtn.disabled = true;
+    if (forceFillBtn) forceFillBtn.disabled = true;
+    const prevLabel = fillNowBtn.textContent;
+    fillNowBtn.textContent = isForce ? 'Re-filling...' : 'Downloading Drive images & filling...';
+    setStatusText(isForce ? 'Re-filling visible fields and images...' : 'Downloading Drive images & filling...', false);
+    try {
+      const res = await fetch(fillNowForm.action, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: new FormData(fillNowForm)
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.ok) {
+        setStatusText(payload.error || 'Could not trigger fill.', true);
+        fillNowBtn.disabled = false;
+        fillNowBtn.textContent = prevLabel;
+        if (forceFillBtn) forceFillBtn.disabled = false;
+        return;
+      }
+      setStatusText(payload.message || 'Details & Images Filled.', false);
+      if (fillCompleteBadge) fillCompleteBadge.hidden = false;
+      if (forceFillBtn) {
+        forceFillBtn.hidden = false;
+        forceFillBtn.disabled = false;
+      }
+      fillNowBtn.textContent = 'Auto-Fill Details Now';
+      fillNowBtn.disabled = false;
+    } catch (err) {
+      setStatusText('Failed to signal open portal page.', true);
+      fillNowBtn.disabled = false;
+      fillNowBtn.textContent = prevLabel;
+      if (forceFillBtn) forceFillBtn.disabled = false;
+    }
+  }
+
+  if (fillNowForm && fillNowBtn) {
+    fillNowForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submitFillRequest(false);
+    });
+  }
+  if (forceFillBtn) {
+    forceFillBtn.addEventListener('click', () => submitFillRequest(true));
+  }
+
+  if (!form || !checkbox || !btn) return;
+  const syncButton = () => { btn.disabled = !checkbox.checked; };
+  checkbox.addEventListener('change', syncButton);
+  syncButton();
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!checkbox.checked) return;
+
+    const widthInput = document.getElementById('screen-width-input');
+    const heightInput = document.getElementById('screen-height-input');
+    if (widthInput) widthInput.value = String(screen.availWidth || '');
+    if (heightInput) heightInput.value = String(screen.availHeight || '');
+
+    try {
+      window.moveTo(0, 0);
+      window.resizeTo(Math.floor(screen.availWidth / 2), screen.availHeight);
+    } catch (err) {
+      // Browser security settings may restrict moving non-scripted tabs.
+    }
+
+    btn.disabled = true;
+    setStatusText('Launching NIELIT Portal on right half...', false);
+
+    try {
+      const res = await fetch(form.action, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: new FormData(form)
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.ok) {
+        setStatusText(payload.error || 'Could not launch portal automation.', true);
+        syncButton();
+        return;
+      }
+      if (badge && payload.status) {
+        badge.textContent = payload.status;
+        badge.className = 'status ' + payload.status.toLowerCase().replace(/\s+/g, '-');
+      }
+      setStatusText(payload.message || 'Launching NIELIT Portal on right half...', false);
+      pollStatus(form.dataset.statusUrl);
+    } catch (err) {
+      setStatusText('Request failed while launching portal automation.', true);
+      syncButton();
+    }
+  });
+})();
+</script>
+{% endblock %}

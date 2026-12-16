@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<section class="panel login"><h2>Operator sign in</h2><p>Use the staff account created during installation.</p><form method="post">{% csrf_token %}{{ form.as_p }}<button>Sign in</button></form></section>{% endblock %}

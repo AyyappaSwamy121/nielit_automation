@@ -1,0 +1,136 @@
+NIELIT REGISTRATION DESK
+PRAGATI UNIVERSITY, SURAMPALEM
+WINDOWS INSTALLATION AND OPERATING GUIDE
+============================================================
+
+1. REQUIREMENTS
+   Windows 10/11, 64-bit Python 3.11-3.13 recommended, 4 GB RAM,
+   internet for initial package installation, Chromium installation
+   and official registration. The application runs locally.
+   Install Python from https://www.python.org/downloads/windows/
+   and enable the Python launcher and Add Python to PATH.
+
+2. INSTALLATION
+   a. Extract the ZIP into a normal writable folder, for example
+      D:\NIELIT_Django. Do not run directly inside the ZIP.
+   b. Double-click StartDesk.bat. It automatically calls install.bat
+      if the environment is missing or the project has moved.
+   c. Wait for dependencies, Chromium and database migrations to finish.
+   d. Enter your own administrator username, email and strong password
+      when prompted. There is no shared or hardcoded password.
+   e. Open http://127.0.0.1:8765/ and sign in. If the browser opens
+      before the server is ready, refresh the page.
+   f. Leave the command window open while using the desk.
+      Close the window or press Ctrl+C to stop it.
+
+   Manual installation (Command Prompt in the extracted folder):
+      py -3 -m venv .venv
+      .venv\Scripts\python.exe -m pip install -r requirements.txt
+      .venv\Scripts\python.exe -m playwright install chromium
+      .venv\Scripts\python.exe manage.py migrate
+      .venv\Scripts\python.exe manage.py createsuperuser
+      .venv\Scripts\python.exe manage.py collectstatic --noinput
+      .venv\Scripts\python.exe manage.py check
+      .venv\Scripts\python.exe manage.py runserver 127.0.0.1:8765 --noreload --insecure
+
+   For offline desk use after installation no package downloads are needed.
+   For a different port: StartDesk.bat 8766
+   If moved to another laptop, keep local_data only if authorized to
+   transfer the records. The virtual environment is rebuilt for the new
+   folder; it is never copied from the original developer machine.
+
+3. EXCEL IMPORT
+   Click Import Excel and select your original XLSX file. Do not
+   include pivot tables in the applicant import.
+   For the supplied AIDA 5th Batch responses workbook:
+   - Primary: Form Responses 7 (1320 named applicant rows).
+   - Optional supplement: NIELIT CSC India Portal, or select the
+     relevant institutional sheet as the primary instead.
+   - Optional admission lookup: AIDA 5 TC006 Data (header detected
+     below the title). Confirm it is the appropriate course/batch.
+   - Optional college filter: enter the exact college name or a
+     distinctive portion; this is case/punctuation-insensitive.
+   - For confirmed admissions only, tick AdmissionGranted = Yes / Y.
+     In the provided workbook, the AIDA 5 TC006 Data sheet contained
+     2074 indexed rows with No and no recognized Yes values. Do not
+     enable this filter unless your selected source has confirmed Yes.
+   - Parser check of Form Responses 7: 1320 named rows, 1209 distinct
+     identity keys, 111 repeated keys. Review repeated records against
+     the source; this is not an official unique-student count.
+   - Matching uses Aadhaar and normalized applicant name. Conflicting
+     source values are flagged rather than silently overwritten.
+   - Formulas without cached results are not imported as data.
+   - Duplicates are skipped, not updated. Review imports and source rows.
+   The uploaded workbook is stored privately under local_data/private.
+
+4. REVIEW AND DOCUMENTS
+   Open each applicant. Complete missing fields from verified records.
+   Do not treat an alternate phone as a parent/guardian phone unless
+   verified. Do not infer qualification, identity or category.
+   The tool checks common formats, not official Aadhaar validity.
+   Address splitting preserves words, with up to 30 characters per
+   line. If it cannot fit, verify a shorter equivalent with the student.
+   Photo: 132 x 170 JPEG, 5-50 KB, 150 DPI.
+   Signature: 170 x 132 JPEG, 5-20 KB, 150 DPI.
+   Left thumb: attach the verified image; check current portal limits.
+   The original Drive links are retained as editable source fields.
+   Use your authorized Drive session to retrieve files and attach them.
+   No automatic Drive authentication, remote downloads or OCR included.
+   Ready means local checks pass; it is not NIELIT eligibility approval.
+
+5. SUPERVISED PORTAL AUTOMATION
+   Verify the course, institute, cycle and centre on the official portal.
+   The prefilled settings are editable: Through Institute, Tamil Nadu,
+   IT/2026/00141-9 - NIELIT CHENNAI, December 2026. Confirm they apply.
+   a. Open a Ready applicant, confirm authorization and click Open
+      registration browser. On Windows a separate console opens.
+   b. Type AUTHORISED to start. Chromium opens the official HTTPS portal.
+   c. Manually navigate to the appropriate application form.
+   d. In the console type F to populate recognized visible inputs.
+      Repeat after moving to another form page or after dependent
+      dropdowns appear. Check fields listed as pending.
+   e. Manually complete radio buttons, inaccessible fields, OTP, CAPTCHA,
+      login, declarations and final submission. Do not bypass controls.
+   f. After the official success confirmation, print the application
+      from the portal, type R in the console, enter the confirmed
+      application number and type SUBMITTED. Type Q to close.
+   g. If interrupted, close the worker and confirm whether the application
+      exists on the portal before reconciling/unlocking in the desk.
+
+   portal_mapping.json is the editable label/selector map. The initial
+   map uses exact common form labels; the current live AIDA form was not
+   verified. If a label differs, edit the mapping to the exact official
+   label or a unique CSS selector for that field. Test with an authorised
+   applicant before processing further records. Never map verification,
+   password, submit or payment controls. Do not use broad selectors.
+   The worker does not automatically submit applications or send OTPs.
+   Official entry point: https://student.nielit.gov.in/
+   Run directly if needed: .venv\Scripts\python.exe manage.py portal 1
+   Replace 1 with the selected local applicant ID.
+
+6. REPORTS AND DATA MANAGEMENT
+   Dashboard filters by name, college and registration status.
+   Export status downloads a CSV containing the minimum operational fields.
+   SQLite database, uploaded sheets, files and key are in local_data.
+   Back up this folder only to approved encrypted storage with access
+   limited to authorised staff. Delete the folder only when the server
+   and worker are stopped and you are authorized to erase all records.
+   Restrict the extracted folder with Windows user permissions and use
+   full disk encryption. The local database is NOT encrypted by the app.
+   Never expose this development server on LAN or the public internet.
+   Do not distribute live applicant records or credentials.
+
+7. TROUBLESHOOTING AND TESTS
+   Missing Python: install supported 64-bit Python and enable PATH.
+   Old venv path: StartDesk detects moved/invalid venvs and rebuilds them.
+   Port blocked: run StartDesk.bat 8766 from Command Prompt.
+   Browser not installed: run install.bat again with internet.
+   No form fields detected: navigate to official registration page and
+   check portal_mapping.json. The tool cannot guarantee live compatibility.
+   Run local checks after installation:
+      .venv\Scripts\python.exe manage.py check
+      .venv\Scripts\python.exe manage.py test registration
+   Verification in build environment: source syntax and workbook parser
+   checks were possible; Django installation and live portal execution
+   could not be performed because package downloads were unavailable.
+============================================================

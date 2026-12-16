@@ -1,0 +1,311 @@
+{
+  "url": "https://student.nielit.gov.in/",
+  "prerequisites": {
+    "apply_online_selectors": [
+      "input[value='Apply Online']",
+      "a:has-text('Apply Online')",
+      "button:has-text('Apply Online')"
+    ],
+    "declaration_checkbox_selectors": [
+      "#chk1",
+      "input[type='checkbox'][name*='chk' i]",
+      "input[type='checkbox']"
+    ],
+    "agree_button_selectors": [
+      "#btnSave",
+      "input[value*='I Agree' i]",
+      "button:has-text('I Agree')"
+    ],
+    "course_text": "AI Development Associate",
+    "course_selectors": [
+      "a:has-text('AI Development Associate')",
+      "select#DDLRegForCourse",
+      "select[name*='course' i]"
+    ],
+    "proceed_button_selectors": [
+      "input[value*='Proceed' i]",
+      "button:has-text('Proceed')"
+    ],
+    "form_anchor_selector": "#DdlAccState"
+  },
+  "fields": {
+    "centre_state": {
+      "selector": "#DdlAccState",
+      "wait_for_dependent": "#DdlAccCentre",
+      "labels": [
+        "Select State of Accredited Institute",
+        "Centre State",
+        "State of Centre"
+      ]
+    },
+    "centre": {
+      "selector": "#DdlAccCentre",
+      "dismiss_modal": true,
+      "labels": [
+        "Select Centre Name of Accredited Institute",
+        "Centre",
+        "NIELIT Centre"
+      ]
+    },
+    "course": {
+      "selector": "#DDLRegForCourse",
+      "labels": [
+        "Course",
+        "Course Name",
+        "Name of Course"
+      ]
+    },
+    "applied_as": {
+      "selector": "#ddlPaymentOption",
+      "labels": [
+        "Applied As"
+      ]
+    },
+    "cycle": {
+      "labels": [
+        "Registration Cycle",
+        "Cycle"
+      ]
+    },
+    "name": {
+      "selector": "#txtAppName",
+      "labels": [
+        "Applicant Name",
+        "Name of Applicant",
+        "Applicant Full Name",
+        "Name (as per Aadhaar)"
+      ]
+    },
+    "father": {
+      "selector": "#txtFatherName",
+      "labels": [
+        "2.2.1 Father's Name / पिता का नाम",
+        "Father's Name",
+        "Father Name"
+      ]
+    },
+    "mother": {
+      "selector": "#txtMotherName",
+      "labels": [
+        "2.2.2 Mother's Name / माता का नाम",
+        "Mother's Name",
+        "Mother Name"
+      ]
+    },
+    "gender": {
+      "selector": "#ddl_gender",
+      "labels": [
+        "Gender"
+      ]
+    },
+    "dob": {
+      "selector": "#txtDob",
+      "date_format": "%d-%b-%Y",
+      "labels": [
+        "Date of Birth",
+        "DOB"
+      ]
+    },
+    "marital": {
+      "selector": "#ddlMStatus",
+      "labels": [
+        "Marital Status"
+      ]
+    },
+    "category": {
+      "selector": "#ddlCategory",
+      "labels": [
+        "Category",
+        "Community"
+      ]
+    },
+    "disability": {
+      "selector": "input[name='Rdhandicapped']",
+      "labels": [
+        "Physically Handicapped",
+        "Handicapped"
+      ]
+    },
+    "ex_service": {
+      "selector": "input[name='Rdexserviceman']",
+      "labels": [
+        "Ex-Serviceman",
+        "Ex-Service Man"
+      ]
+    },
+    "ews": {
+      "selector": "input[name='RdisEWS']",
+      "labels": [
+        "EWS"
+      ]
+    },
+    "religion": {
+      "selector": "#ddlReligion",
+      "labels": [
+        "Religion"
+      ]
+    },
+    "mobile": {
+      "selector": "#txtCorMobileNo",
+      "labels": [
+        "Mobile Number",
+        "Applicant Mobile Number"
+      ]
+    },
+    "guardian_mobile": {
+      "labels": [
+        "Parent/Guardian Mobile Number",
+        "Guardian Mobile Number"
+      ]
+    },
+    "email": {
+      "selector": "#txtEmailId",
+      "labels": [
+        "Email",
+        "Email Address",
+        "Email ID"
+      ]
+    },
+    "address1": {
+      "selector": "#TxtPerAddressLine1",
+      "labels": [
+        "Address Line 1",
+        "Address 1"
+      ]
+    },
+    "address2": {
+      "selector": "#TxtPerAddressLine2",
+      "labels": [
+        "Address Line 2",
+        "Address 2"
+      ]
+    },
+    "address3": {
+      "selector": "#TxtPerAddressLine3",
+      "labels": [
+        "Address Line 3",
+        "Address 3"
+      ]
+    },
+    "city": {
+      "selector": "#TxtPerCity",
+      "labels": [
+        "City Name",
+        "City"
+      ]
+    },
+    "state": {
+      "selector": "#ddlPState",
+      "wait_for_dependent": "#ddlPdistrict",
+      "labels": [
+        "State"
+      ]
+    },
+    "district": {
+      "selector": "#ddlPdistrict",
+      "labels": [
+        "District"
+      ]
+    },
+    "pincode": {
+      "selector": "#TxtPpincode",
+      "labels": [
+        "Pincode",
+        "Pin Code"
+      ]
+    },
+    "same_as_permanent_address": {
+      "selector": "#chkSame",
+      "type": "checkbox",
+      "default_checked": true,
+      "labels": [
+        "Same as Permanent Address / स्थायी पता जैसा",
+        "Same as Permanent Address",
+        "स्थायी पता जैसा"
+      ]
+    },
+    "aadhaar": {
+      "selector": "#txtaadhar",
+      "labels": [
+        "Aadhaar Number",
+        "Aadhar Number"
+      ]
+    },
+    "apaar": {
+      "selector": "#txtapaar",
+      "labels": [
+        "APAAR ID",
+        "ABC ID",
+        "APPAAR ID"
+      ]
+    },
+    "qualification": {
+      "selector": "#DDLeducode",
+      "labels": [
+        "Highest Educational Qualification",
+        "Educational Qualification"
+      ]
+    },
+    "college": {
+      "labels": [
+        "Name of Educational Institution",
+        "Institute Name"
+      ]
+    },
+    "passing_year": {
+      "selector": "#TxtYearOfPassing2",
+      "labels": [
+        "Year of Passing"
+      ]
+    },
+    "experience": {
+      "selector": "#TxtExperienceInYears",
+      "labels": [
+        "Experience in years"
+      ]
+    },
+    "stream": {
+      "labels": [
+        "Stream of Qualification"
+      ]
+    },
+    "consent_place": {
+      "selector": "#txtConsentPlace",
+      "labels": [
+        "Consent Place"
+      ]
+    },
+    "mark": {
+      "selector": "#txtBodyMark",
+      "labels": [
+        "Visible Distinguishing Mark",
+        "Distinguishing Mark"
+      ]
+    },
+    "photo": {
+      "selector": "#ImgUpload",
+      "labels": [
+        "Photo",
+        "Passport Size Photo",
+        "Upload Photo"
+      ],
+      "type": "file"
+    },
+    "signature": {
+      "selector": "#ImgUploadSignature",
+      "labels": [
+        "Signature",
+        "Upload Signature"
+      ],
+      "type": "file"
+    },
+    "thumb": {
+      "selector": "#ImgUploadThumb",
+      "labels": [
+        "Left Thumb Impression",
+        "Upload Left Hand Thumb Impression"
+      ],
+      "type": "file"
+    }
+  }
+}
