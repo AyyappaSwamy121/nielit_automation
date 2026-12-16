@@ -59,8 +59,11 @@ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or key_file.read_text(encoding=
 
 DEBUG = _env_bool('DJANGO_DEBUG', default=not (BASE_DIR / '.env').exists())
 
-ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS', default=['127.0.0.1', 'localhost'])
-CSRF_TRUSTED_ORIGINS = _env_list('DJANGO_CSRF_TRUSTED_ORIGINS', default=[])
+ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS', default=['127.0.0.1', 'localhost', '103.67.236.117','automate.nielit.cscindia.org.in'])
+# CSRF_TRUSTED_ORIGINS = _env_list('DJANGO_CSRF_TRUSTED_ORIGINS', default=[])
+CSRF_TRUSTED_ORIGINS = [
+    'https://automate.nielit.cscindia.org.in',
+]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
