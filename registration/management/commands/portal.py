@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 from urllib.parse import urlparse
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -292,18 +293,157 @@ _OPTION_ALIASES = {
         'christian': 'christianity',
         'muslim': 'islam',
     },
+    'district': {
+        'ysr kadapa': 'kadapa',
+        'cuddapah': 'kadapa',
+        'spsr nellore': 'sri potti sri ramulu nellore',
+        'nellore': 'sri potti sri ramulu nellore',
+        'trichy': 'tiruchirappalli',
+        'tuticorin': 'thoothukudi',
+        'tanjore': 'thanjavur',
+    },
     'course': {
         'aida': 'ai development associate',
         'artificial intelligence development associate': 'ai development associate',
+        'ccc': 'course on computer concepts',
+        'bcc': 'basic computer course',
+        'acc': 'awareness in computer concepts',
+        'ecc': 'ecc',
+        'cccp': 'ccc plus',
+        'o level': 'o level',
+        'a level': 'a level',
+        'b level': 'b level',
+        'c level': 'c level',
     },
 }
+
+
+def _strip_district_noise(text):
+    return re.sub(r'\b(district|distt?)\b', ' ', str(text or ''), flags=re.IGNORECASE).strip()
+
+
+def _levenshtein_similarity(a, b):
+    s = _norm_spaceless(a)
+    t = _norm_spaceless(b)
+    if not s or not t:
+        return 0.0
+    if s == t:
+        return 1.0
+    m, n = len(s), len(t)
+    dp = list(range(n + 1))
+    for i in range(1, m + 1):
+        prev = dp[0]
+        dp[0] = i
+        for j in range(1, n + 1):
+            tmp = dp[j]
+            dp[j] = prev if s[i - 1] == t[j - 1] else 1 + min(prev, dp[j], dp[j - 1])
+            prev = tmp
+    return 1.0 - (dp[n] / max(m, n))
+
+
+def _extract_course_codes(raw):
+    codes = []
+    for inner in re.findall(r'\(([^()]{1,32})\)', str(raw or '')):
+        inner = inner.strip()
+        if re.match(r'^[A-Z0-9][A-Z0-9/_-]*$', inner, flags=re.IGNORECASE):
+            codes.append(inner.lower())
+    return codes
+
+
+def _canonical_course_name(raw):
+    s = str(raw or '')
+    s = s.replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"')
+    s = s.replace('&', ' and ')
+    s = re.sub(
+        r'\(([A-Z]{1,5}/[0-9A-Z/_-]+|VL\d+-\d+|DVP-[A-Z]+|MAT-O|CCCP?|BCC|ACC|ECC|[OABC])\)\s*$',
+        '',
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r'\(([A-Z]{1,5}/[0-9A-Z/_-]+)\)', '', s, flags=re.IGNORECASE)
+    n = _norm_text(s)
+    for k, target in _OPTION_ALIASES.get('course', {}).items():
+        if n == k:
+            return target
+    return n
+
+
+def _courses_match(a, b):
+    ca = _canonical_course_name(a)
+    cb = _canonical_course_name(b)
+    if not ca or not cb:
+        return False
+    if ca == cb:
+        return True
+    comp_a = _norm_spaceless(ca)
+    comp_b = _norm_spaceless(cb)
+    if comp_a and comp_b and comp_a == comp_b:
+        return True
+    codes_a = _extract_course_codes(a)
+    codes_b = set(_extract_course_codes(b))
+    if codes_a and any(c in codes_b for c in codes_a):
+        return True
+    if min(len(comp_a), len(comp_b)) >= 8 and (comp_a in comp_b or comp_b in comp_a):
+        return True
+    return False
+
+
+def _score_course_candidate(link_text, target_course):
+    raw_link = str(link_text or '').strip()
+    raw_target = str(target_course or '').strip()
+    if not raw_link or not raw_target:
+        return 0
+    if raw_link.casefold() == raw_target.casefold():
+        return 1000
+    t_codes = _extract_course_codes(raw_target)
+    l_codes = set(_extract_course_codes(raw_link))
+    if t_codes and any(c in l_codes for c in t_codes):
+        return 950
+    c_link = _canonical_course_name(raw_link)
+    c_target = _canonical_course_name(raw_target)
+    if c_link and c_target and c_link == c_target:
+        return 900
+    comp_link = _norm_spaceless(c_link)
+    comp_target = _norm_spaceless(c_target)
+    if comp_link and comp_target and comp_link == comp_target:
+        return 850
+    if len(c_target) >= 6 and c_link and (c_link in c_target or c_target in c_link):
+        return max(600, 800 - abs(len(comp_link) - len(comp_target)))
+    stop = {'of', 'in', 'for', 'and', 'the', 'to', 'on', 'with', 'using', 'level', 'course'}
+    t_tokens = [w for w in c_target.split() if w and w not in stop]
+    l_tokens = set(w for w in c_link.split() if w and w not in stop)
+    if t_tokens and l_tokens:
+        common = sum(1 for w in t_tokens if w in l_tokens)
+        overlap = (2.0 * common) / (len(t_tokens) + len(l_tokens))
+        if overlap >= 0.78:
+            return int(round(500 + overlap * 200))
+    return 0
+
+
+def _get_open_form_course_name(page):
+    frames = [page] + [f for f in getattr(page, 'frames', []) if f is not getattr(page, 'main_frame', None)]
+    for target in frames:
+        try:
+            body = target.inner_text('body')
+        except Exception:
+            continue
+        if not isinstance(body, str):
+            continue
+        m = re.search(r'REGISTRATION APPLICATION FORM FOR COURSE\s*[–\-:]\s*([^\r\n]+)', body, flags=re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+    return ''
+
+
+def _strip_centre_prefix(text):
+    return re.sub(r'^[A-Z0-9]+/[0-9A-Z/_-]+\s*[–\-]\s*', '', str(text or ''), flags=re.IGNORECASE).strip()
 
 
 def _match_select_option(options, value, field=''):
     raw_val = str(value or '').strip()
     if not raw_val:
         return None
-    non_empty = [o for o in options if not o.strip().startswith('--')]
+    non_empty = [o for o in options if not o.strip().startswith('--') and o.strip() != '']
     val_cf = raw_val.casefold()
     exact = [o for o in non_empty if o.strip().casefold() == val_cf]
     if len(exact) == 1:
@@ -313,17 +453,22 @@ def _match_select_option(options, value, field=''):
     if len(eng_prefix) == 1:
         return eng_prefix[0]
 
-    val_norm = _norm_text(raw_val)
+    clean_raw = _strip_district_noise(raw_val) if field == 'district' else raw_val
+    val_norm = _norm_text(clean_raw)
     if field in _OPTION_ALIASES:
         for alias_key, target in _OPTION_ALIASES[field].items():
-            if val_norm == alias_key or val_norm.startswith(alias_key + ' '):
+            if val_norm == alias_key or (len(alias_key) >= 4 and val_norm.startswith(alias_key + ' ')):
                 val_norm = target
                 break
 
-    norm_exact = [
-        o for o in non_empty
-        if _norm_text(o.split('/')[0]) == val_norm or _norm_text(o) == val_norm
-    ]
+    def _opt_first(o):
+        part = o.split('/')[0]
+        return _norm_text(_strip_district_noise(part) if field == 'district' else part)
+
+    def _opt_full(o):
+        return _norm_text(_strip_district_noise(o) if field == 'district' else o)
+
+    norm_exact = [o for o in non_empty if _opt_first(o) == val_norm or _opt_full(o) == val_norm]
     if len(norm_exact) == 1:
         return norm_exact[0]
 
@@ -331,50 +476,90 @@ def _match_select_option(options, value, field=''):
     if val_compact:
         compact_exact = [
             o for o in non_empty
-            if _norm_spaceless(o.split('/')[0]) == val_compact or _norm_spaceless(o) == val_compact
+            if _norm_spaceless(_opt_first(o)) == val_compact or _norm_spaceless(_opt_full(o)) == val_compact
         ]
         if len(compact_exact) == 1:
             return compact_exact[0]
 
-    if len(val_norm) >= 6:
+    best_opt, best_sim, second_sim = None, 0.0, 0.0
+    if field in ('district', 'centre', 'state') and len(val_compact) >= 4:
+        for o in non_empty:
+            sim = max(
+                _levenshtein_similarity(_opt_first(o), val_norm),
+                _levenshtein_similarity(_opt_full(o), val_norm),
+            )
+            if sim > best_sim:
+                second_sim = best_sim
+                best_sim = sim
+                best_opt = o
+            elif sim > second_sim:
+                second_sim = sim
+        if best_opt and best_sim >= 0.85 and (best_sim - second_sim) >= 0.08:
+            return best_opt
+
+    if len(val_norm) >= 5:
         prefix_matches = [
             o for o in non_empty
-            if _norm_text(o.split('/')[0]).startswith(val_norm)
-            or val_norm.startswith(_norm_text(o.split('/')[0]))
+            if _opt_first(o) and (_opt_first(o).startswith(val_norm) or val_norm.startswith(_opt_first(o)))
         ]
         if len(prefix_matches) == 1:
             return prefix_matches[0]
-        if len(val_compact) >= 6:
+        if len(val_compact) >= 5:
             substr_matches = [
                 o for o in non_empty
-                if val_compact in _norm_spaceless(o) or _norm_spaceless(o) in val_compact
+                if _norm_spaceless(_opt_full(o)) and (
+                    val_compact in _norm_spaceless(_opt_full(o)) or _norm_spaceless(_opt_full(o)) in val_compact
+                )
             ]
             if len(substr_matches) == 1:
                 return substr_matches[0]
+
+    # Fallback for centre across courses where accreditation code differs (IT/2026/00141-9 vs EL/04921-9)
+    if field == 'centre':
+        centre_name = _norm_text(_strip_centre_prefix(raw_val))
+        centre_compact = _norm_spaceless(centre_name)
+        if len(centre_compact) >= 5:
+            centre_hits = [
+                o for o in non_empty
+                if centre_compact in _norm_spaceless(_strip_centre_prefix(o))
+                or _norm_spaceless(_strip_centre_prefix(o)) in centre_compact
+            ]
+            if len(centre_hits) == 1:
+                return centre_hits[0]
+
+    if field in ('district', 'centre', 'state') and len(val_compact) >= 4:
+        if best_opt and best_sim >= 0.80 and (best_sim - second_sim) >= 0.08:
+            return best_opt
     return None
 
 
-def _wait_for_dependent_select(frame, dependent_selector, target_value='', timeout_ms=15000):
+def _wait_for_dependent_select(frame, dependent_selector, target_value='', timeout_ms=15000, prev_options=None, field=''):
     """Wait dynamically until a dependent <select> is enabled and populated."""
     target_compact = _norm_spaceless(target_value)
+    stripped_centre = _norm_spaceless(_strip_centre_prefix(target_value)) if field == 'centre' else ''
     try:
+        if prev_options:
+            frame.wait_for_timeout(450)
         frame.wait_for_function(
-            """([sel, target]) => {
+            """([sel, target, altTarget]) => {
                 const el = document.querySelector(sel);
                 if (!el || el.disabled) return false;
                 const opts = Array.from(el.options || []).filter(o => !o.text.trim().startsWith('--') && o.text.trim() !== '');
                 if (!opts.length) return false;
                 if (!target) return true;
-                return opts.some(o => {
+                const matched = opts.some(o => {
                     const norm = o.text.toLowerCase().replace(/[^a-z0-9]+/g, '');
-                    return norm === target || norm.includes(target) || target.includes(norm);
+                    return norm === target || norm.includes(target) || target.includes(norm)
+                        || (altTarget && (norm.includes(altTarget) || altTarget.includes(norm)));
                 });
+                return matched || opts.length >= 2;
             }""",
-            arg=[dependent_selector, target_compact],
+            arg=[dependent_selector, target_compact, stripped_centre],
             timeout=timeout_ms,
         )
+        return True
     except BrowserError:
-        pass
+        return False
 
 
 def _format_field_value(value, spec):
@@ -708,6 +893,13 @@ def fill_fields(page, data, files, mapping, uploaded_files=None, filled_fields=N
         try:
             matches = _visible_enabled_matches(page, spec)
             if not matches:
+                if field == 'course':
+                    open_course = _get_open_form_course_name(page)
+                    if open_course and _courses_match(open_course, value):
+                        completed.append(field)
+                        if filled_fields is not None:
+                            filled_fields.add(field)
+                        return
                 pending.append(field + ': not uniquely visible')
                 return
             if len(matches) > 1:
@@ -763,7 +955,23 @@ def fill_fields(page, data, files, mapping, uploaded_files=None, filled_fields=N
                     pending.append(field + ': option requires manual selection')
                     return
                 current_text = element.evaluate('(e) => e.options[e.selectedIndex]?.text?.trim() || ""')
-                if force or current_text.casefold() != chosen_option.strip().casefold():
+                dep_sel = spec.get('wait_for_dependent')
+                prev_dep_opts = []
+                if dep_sel:
+                    try:
+                        prev_dep_opts = [
+                            o for o in frame.locator(dep_sel).locator('option').all_text_contents()
+                            if not o.strip().startswith('--') and o.strip() != ''
+                        ]
+                    except Exception:
+                        prev_dep_opts = []
+                needs_change = (
+                    force
+                    or current_text.casefold() != chosen_option.strip().casefold()
+                    or bool(dep_sel and not prev_dep_opts)
+                )
+                did_change = False
+                if needs_change:
                     onchange = element.get_attribute('onchange') or ''
                     expects_postback = '__doPostBack' in onchange and (
                         not spec.get('wait_for_dependent') or field == 'centre_state'
@@ -775,10 +983,18 @@ def fill_fields(page, data, files, mapping, uploaded_files=None, filled_fields=N
                     )
                     if not expects_postback:
                         _dispatch_events(element)
-                dep_sel = spec.get('wait_for_dependent')
+                    did_change = True
                 if dep_sel:
                     dep_target = data.get('centre', '') if dep_sel == '#DdlAccCentre' else data.get('district', '')
-                    _wait_for_dependent_select(frame, dep_sel, dep_target, timeout_ms=15000)
+                    dep_field = 'centre' if dep_sel == '#DdlAccCentre' else 'district'
+                    _wait_for_dependent_select(
+                        frame,
+                        dep_sel,
+                        dep_target,
+                        timeout_ms=15000,
+                        prev_options=prev_dep_opts if did_change else None,
+                        field=dep_field,
+                    )
                 if spec.get('dismiss_modal'):
                     _dismiss_portal_alert_modal(page, frame, timeout_ms=5000)
             elif input_type == 'radio':

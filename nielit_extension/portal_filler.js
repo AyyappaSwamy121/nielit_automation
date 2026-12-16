@@ -10,6 +10,7 @@
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let unloading = false;
   const normText = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const normCompact = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -26,11 +27,162 @@
       christian: 'christianity',
       muslim: 'islam',
     },
+    district: {
+      'ysr kadapa': 'kadapa',
+      cuddapah: 'kadapa',
+      'spsr nellore': 'sri potti sri ramulu nellore',
+      nellore: 'sri potti sri ramulu nellore',
+      trichy: 'tiruchirappalli',
+      tuticorin: 'thoothukudi',
+      tanjore: 'thanjavur',
+    },
     course: {
       aida: 'ai development associate',
       'artificial intelligence development associate': 'ai development associate',
+      ccc: 'course on computer concepts',
+      bcc: 'basic computer course',
+      acc: 'awareness in computer concepts',
+      ecc: 'ecc',
+      cccp: 'ccc plus',
+      'o level': 'o level',
+      'a level': 'a level',
+      'b level': 'b level',
+      'c level': 'c level',
     },
   };
+
+  function stripDistrictNoise(t) {
+    return String(t || '').replace(/\b(district|distt?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function levenshteinSimilarity(a, b) {
+    const s = normCompact(a);
+    const t = normCompact(b);
+    if (!s || !t) return 0;
+    if (s === t) return 1;
+    const m = s.length;
+    const n = t.length;
+    const dp = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const tmp = dp[j];
+        dp[j] = s[i - 1] === t[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+        prev = tmp;
+      }
+    }
+    return 1 - dp[n] / Math.max(m, n);
+  }
+
+  function extractCourseCodes(raw) {
+    const codes = [];
+    const re = /\(([^()]{1,32})\)/g;
+    let m;
+    while ((m = re.exec(String(raw || ''))) !== null) {
+      const inner = m[1].trim();
+      if (/^[A-Z0-9][A-Z0-9\/_-]*$/i.test(inner)) {
+        codes.push(inner.toLowerCase());
+      }
+    }
+    return codes;
+  }
+
+  function canonicalCourseName(raw) {
+    let s = String(raw || '')
+      .replace(/[’‘]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/&/g, ' and ')
+      .replace(/\(([A-Z]{1,5}\/[0-9A-Z\/-]+|VL\d+-\d+|DVP-[A-Z]+|MAT-O|CCCP?|BCC|ACC|ECC|[OABC])\)\s*$/i, '')
+      .replace(/\(([A-Z]{1,5}\/[0-9A-Z\/-]+)\)/gi, '');
+    let n = normText(s);
+    for (const [k, target] of Object.entries(OPTION_ALIASES.course || {})) {
+      if (n === k) {
+        n = target;
+        break;
+      }
+    }
+    return n;
+  }
+
+  function getOpenFormCourseName() {
+    const txt = document.body?.innerText || '';
+    const m = txt.match(/REGISTRATION APPLICATION FORM FOR COURSE\s*[–\-:]\s*([^\r\n]+)/i);
+    return m ? m[1].trim() : '';
+  }
+
+  function coursesMatch(a, b) {
+    const ca = canonicalCourseName(a);
+    const cb = canonicalCourseName(b);
+    if (!ca || !cb) return false;
+    if (ca === cb) return true;
+    const compA = normCompact(ca);
+    const compB = normCompact(cb);
+    if (compA && compB && compA === compB) return true;
+    const codesA = extractCourseCodes(a);
+    const codesB = extractCourseCodes(b);
+    if (codesA.length && codesB.some((c) => codesA.includes(c))) return true;
+    if (Math.min(compA.length, compB.length) >= 8 && (compA.includes(compB) || compB.includes(compA))) return true;
+    return false;
+  }
+
+  function scoreCourseCandidate(linkText, targetCourse) {
+    const rawLink = String(linkText || '').trim();
+    const rawTarget = String(targetCourse || '').trim();
+    if (!rawLink || !rawTarget) return 0;
+    if (rawLink.toLowerCase() === rawTarget.toLowerCase()) return 1000;
+    const tCodes = extractCourseCodes(rawTarget);
+    const lCodes = extractCourseCodes(rawLink);
+    if (tCodes.length && lCodes.some((c) => tCodes.includes(c))) return 950;
+    const cLink = canonicalCourseName(rawLink);
+    const cTarget = canonicalCourseName(rawTarget);
+    if (cLink && cTarget && cLink === cTarget) return 900;
+    const compLink = normCompact(cLink);
+    const compTarget = normCompact(cTarget);
+    if (compLink && compTarget && compLink === compTarget) return 850;
+    if (cTarget.length >= 6 && cLink) {
+      if (cLink.includes(cTarget) || cTarget.includes(cLink)) {
+        const lenDiff = Math.abs(compLink.length - compTarget.length);
+        return Math.max(600, 800 - lenDiff);
+      }
+    }
+    const stop = new Set(['of', 'in', 'for', 'and', 'the', 'to', 'on', 'with', 'using', 'level', 'course']);
+    const tTokens = cTarget.split(' ').filter((w) => w && !stop.has(w));
+    const lTokens = cLink.split(' ').filter((w) => w && !stop.has(w));
+    if (tTokens.length && lTokens.length) {
+      const common = tTokens.filter((w) => lTokens.includes(w)).length;
+      const overlap = (2 * common) / (tTokens.length + lTokens.length);
+      if (overlap >= 0.78) return Math.round(500 + overlap * 200);
+    }
+    return 0;
+  }
+
+  function findCourseLinkOnPage(targetCourse) {
+    const links = Array.from(document.querySelectorAll('a')).filter((a) => {
+      if (!isVisible(a)) return false;
+      const href = (a.getAttribute('href') || '').toLowerCase();
+      const txt = (a.innerText || '').trim();
+      if (!txt || txt.toLowerCase() === 'courses') return false;
+      return href.includes('aboutcourse') || href.includes('rulesforonlineregistration');
+    });
+    let best = null;
+    let bestScore = 0;
+    let runnerUp = 0;
+    for (const a of links) {
+      const sc = scoreCourseCandidate(a.innerText, targetCourse);
+      if (sc > bestScore) {
+        runnerUp = bestScore;
+        bestScore = sc;
+        best = a;
+      } else if (sc > runnerUp) {
+        runnerUp = sc;
+      }
+    }
+    if (bestScore >= 600 || (bestScore >= 500 && bestScore - runnerUp >= 40)) {
+      return best;
+    }
+    return null;
+  }
 
   function isVisible(el) {
     if (!el) return false;
@@ -69,56 +221,110 @@
     hit = opts.filter((o) => o.text.split('/')[0].trim().toLowerCase() === cf);
     if (hit.length === 1) return hit[0];
 
-    let valNorm = normText(raw);
+    const cleanRaw = field === 'district' ? stripDistrictNoise(raw) : raw;
+    let valNorm = normText(cleanRaw);
     if (OPTION_ALIASES[field]) {
       for (const [k, target] of Object.entries(OPTION_ALIASES[field])) {
-        if (valNorm === k || valNorm.startsWith(k + ' ')) {
+        if (valNorm === k || (k.length >= 4 && valNorm.startsWith(k + ' '))) {
           valNorm = target;
           break;
         }
       }
     }
 
-    hit = opts.filter((o) => normText(o.text.split('/')[0]) === valNorm || normText(o.text) === valNorm);
+    const optNormFirst = (o) => {
+      const first = o.text.split('/')[0];
+      return field === 'district' ? normText(stripDistrictNoise(first)) : normText(first);
+    };
+    const optNormFull = (o) => (field === 'district' ? normText(stripDistrictNoise(o.text)) : normText(o.text));
+
+    hit = opts.filter((o) => optNormFirst(o) === valNorm || optNormFull(o) === valNorm);
     if (hit.length === 1) return hit[0];
 
     const valCompact = normCompact(valNorm);
     if (valCompact) {
-      hit = opts.filter((o) => normCompact(o.text.split('/')[0]) === valCompact || normCompact(o.text) === valCompact);
+      hit = opts.filter((o) => normCompact(optNormFirst(o)) === valCompact || normCompact(optNormFull(o)) === valCompact);
       if (hit.length === 1) return hit[0];
     }
 
-    if (valNorm.length >= 6) {
+    let bestOpt = null;
+    let bestSim = 0;
+    let secondSim = 0;
+    if ((field === 'district' || field === 'centre' || field === 'state') && valCompact.length >= 4) {
+      for (const o of opts) {
+        const sim = Math.max(
+          levenshteinSimilarity(optNormFirst(o), valNorm),
+          levenshteinSimilarity(optNormFull(o), valNorm)
+        );
+        if (sim > bestSim) {
+          secondSim = bestSim;
+          bestSim = sim;
+          bestOpt = o;
+        } else if (sim > secondSim) {
+          secondSim = sim;
+        }
+      }
+      if (bestOpt && bestSim >= 0.85 && bestSim - secondSim >= 0.08) {
+        return bestOpt;
+      }
+    }
+
+    if (valNorm.length >= 5) {
       hit = opts.filter((o) => {
-        const first = normText(o.text.split('/')[0]);
-        return first.startsWith(valNorm) || valNorm.startsWith(first);
+        const first = optNormFirst(o);
+        return first && (first.startsWith(valNorm) || valNorm.startsWith(first));
       });
       if (hit.length === 1) return hit[0];
-      if (valCompact.length >= 6) {
+      if (valCompact.length >= 5) {
         hit = opts.filter((o) => {
-          const oc = normCompact(o.text);
-          return oc.includes(valCompact) || valCompact.includes(oc);
+          const oc = normCompact(optNormFull(o));
+          return oc && (oc.includes(valCompact) || valCompact.includes(oc));
         });
         if (hit.length === 1) return hit[0];
+      }
+    }
+
+    if (field === 'centre') {
+      const stripCentre = (t) => String(t || '').replace(/^[A-Z0-9]+\/[0-9A-Z\/-]+\s*[–\-]\s*/i, '').trim();
+      const cCompact = normCompact(stripCentre(raw));
+      if (cCompact.length >= 5) {
+        const cHits = opts.filter((o) => {
+          const oc = normCompact(stripCentre(o.text));
+          return oc && (oc.includes(cCompact) || cCompact.includes(oc));
+        });
+        if (cHits.length === 1) return cHits[0];
+      }
+    }
+
+    if ((field === 'district' || field === 'centre' || field === 'state') && valCompact.length >= 4) {
+      if (bestOpt && bestSim >= 0.80 && bestSim - secondSim >= 0.08) {
+        return bestOpt;
       }
     }
     return null;
   }
 
-  async function waitForDependentSelect(sel, targetVal, timeoutMs = 15000) {
-    const target = normCompact(targetVal);
-    const deadline = Date.now() + timeoutMs;
+  async function waitForDependentSelect(sel, targetVal, timeoutMs = 15000, waitOpts = {}) {
+    const { prevEl = null, hadOptions = false, field = '' } = waitOpts;
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
     while (Date.now() < deadline) {
+      if (typeof unloading !== 'undefined' && unloading) return false;
       const el = document.querySelector(sel);
       if (el && !el.disabled) {
-        const opts = Array.from(el.options || []).filter((o) => !o.text.trim().startsWith('--') && o.text.trim() !== '');
-        if (opts.length > 0) {
-          if (!target) return true;
-          const found = opts.some((o) => {
-            const n = normCompact(o.text);
-            return n === target || n.includes(target) || target.includes(n);
-          });
-          if (found) return true;
+        const swapped = prevEl ? el !== prevEl : true;
+        const settledWait = !hadOptions || swapped || Date.now() - startedAt >= 1200;
+        if (settledWait) {
+          const opts = Array.from(el.options || []).filter((o) => !o.text.trim().startsWith('--') && o.text.trim() !== '');
+          if (opts.length > 0) {
+            if (!targetVal || matchSelectOption(el, targetVal, field)) return true;
+            const target = normCompact(targetVal);
+            const found = opts.some((o) => {
+              const n = normCompact(o.text);
+              return n === target || n.includes(target) || target.includes(n);
+            });
+            if (found) return true;
+          }
         }
       }
       await sleep(75);
@@ -266,6 +472,22 @@
 
   const isFormFrame = Boolean(document.querySelector('#DdlAccState'));
   const isTopWindow = window === window.top;
+  const prereqs = run.payload.prerequisites || {};
+  const targetCourse = String(run.payload?.data?.course || prereqs.course_text || 'AI Development Associate').trim();
+
+  // If the open registration form is for a different course than this candidate's course, reset to base portal URL once.
+  if (isFormFrame && targetCourse && !run.courseResetDone) {
+    const openCourse = getOpenFormCourseName();
+    if (openCourse && !coursesMatch(openCourse, targetCourse)) {
+      await chrome.runtime.sendMessage({
+        type: 'NAVIGATE_PORTAL_BASE',
+        runId: run.runId,
+        url: run.payload.portal_url,
+        isCourseReset: true,
+      });
+      return;
+    }
+  }
 
   // Hide notification banner in top frame if visible
   if (isTopWindow) {
@@ -278,9 +500,12 @@
     if (window.__nielitPrereqRunning === run.runId) return;
     window.__nielitPrereqRunning = run.runId;
     try {
-      const prereqs = run.payload.prerequisites || {};
-      const courseNeedle = String(prereqs.course_text || 'AI Development Associate').trim();
+      const courseNeedle = targetCourse;
       const courseRegex = new RegExp(courseNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const dynamicSelectors = (prereqs.course_selectors || []).filter((s) => {
+        if (!/AI Development Associate/i.test(s)) return true;
+        return coursesMatch('AI Development Associate', courseNeedle);
+      });
       const doneSteps = new Set();
       const deadline = Date.now() + 20000;
       while (Date.now() < deadline) {
@@ -315,7 +540,7 @@
         }
 
         if (!doneSteps.has('course')) {
-          const courseEl = findByTextMatch(prereqs.course_selectors || [], courseRegex);
+          const courseEl = findCourseLinkOnPage(courseNeedle) || findByTextMatch(dynamicSelectors, courseRegex);
           if (courseEl) {
             doneSteps.add('course');
             if (courseEl.tagName.toLowerCase() === 'select') {
@@ -362,7 +587,6 @@
   if (window.__nielitFillingRunId === run.runId) return;
   window.__nielitFillingRunId = run.runId;
 
-  let unloading = false;
   const markUnloading = () => {
     unloading = true;
   };
@@ -504,6 +728,15 @@
           }
         }
       }
+      if (field === 'course') {
+        const openCourse = getOpenFormCourseName();
+        if (openCourse && coursesMatch(openCourse, value)) {
+          completedSet.add(field);
+          completedNow.push(field);
+          await reportProgress([field], []);
+          return;
+        }
+      }
       pending.push(`${field}: not uniquely visible`);
       return;
     }
@@ -582,18 +815,28 @@
       const hasPostback = (el.getAttribute('onchange') || '').includes('__doPostBack');
       const isFullReloadSelect = hasPostback && !spec.wait_for_dependent;
       const isAccStatePostback = field === 'centre_state' && hasPostback;
-      if (force || curText.toLowerCase() !== chosenOpt.text.trim().toLowerCase()) {
+      const depPrevEl = spec.wait_for_dependent ? document.querySelector(spec.wait_for_dependent) : null;
+      const depHadOpts = depPrevEl
+        ? Array.from(depPrevEl.options || []).filter((o) => !o.text.trim().startsWith('--') && o.text.trim() !== '').length > 0
+        : false;
+      const needsSelectChange =
+        force ||
+        curText.toLowerCase() !== chosenOpt.text.trim().toLowerCase() ||
+        Boolean(spec.wait_for_dependent && !depHadOpts);
+      let dispatchedSelectChange = false;
+      if (needsSelectChange) {
         el.value = chosenOpt.value;
         // Record progress BEFORE triggering ASP.NET __doPostBack so full reloads resume cleanly.
         completedSet.add(field);
         completedNow.push(field);
         await reportProgress([field], []);
         dispatchFieldEvents(el);
+        dispatchedSelectChange = true;
         if (isAccStatePostback) {
           const postState = await waitForPageSettled(12000, () => {
             const depEl = document.querySelector('#DdlAccCentre');
             if (!depEl || depEl.disabled || !isVisible(depEl)) return false;
-            return Array.from(depEl.options || []).some((o) => normCompact(o.text).includes(normCompact(data.centre || 'IT/2026')));
+            return Boolean(matchSelectOption(depEl, data.centre || 'NIELIT CHENNAI', 'centre'));
           });
           if (postState === 'reloading') {
             window.__nielitAbortedForReload = true;
@@ -625,7 +868,12 @@
 
       if (spec.wait_for_dependent) {
         const depTarget = spec.wait_for_dependent === '#DdlAccCentre' ? (data.centre || '') : (data.district || '');
-        await waitForDependentSelect(spec.wait_for_dependent, depTarget, 15000);
+        const depField = spec.wait_for_dependent === '#DdlAccCentre' ? 'centre' : 'district';
+        await waitForDependentSelect(spec.wait_for_dependent, depTarget, 15000, {
+          prevEl: dispatchedSelectChange ? depPrevEl : null,
+          hadOptions: dispatchedSelectChange && depHadOpts,
+          field: depField,
+        });
       }
       if (spec.dismiss_modal) {
         await dismissAlertModal(5000);
@@ -643,11 +891,12 @@
       if (field === 'same_as_permanent_address' && data.district) {
         const pDist = document.querySelector('#ddlPdistrict');
         if (pDist && (pDist.options[pDist.selectedIndex]?.text?.trim() || '').startsWith('--')) {
-          await waitForDependentSelect('#ddlPdistrict', data.district, 5000);
-          const distOpt = matchSelectOption(pDist, data.district, 'district');
-          if (distOpt) {
-            pDist.value = distOpt.value;
-            dispatchFieldEvents(pDist);
+          await waitForDependentSelect('#ddlPdistrict', data.district, 5000, { field: 'district' });
+          const pDistFresh = document.querySelector('#ddlPdistrict');
+          const distOpt = pDistFresh ? matchSelectOption(pDistFresh, data.district, 'district') : null;
+          if (pDistFresh && distOpt) {
+            pDistFresh.value = distOpt.value;
+            dispatchFieldEvents(pDistFresh);
             await sleep(100);
           }
         }

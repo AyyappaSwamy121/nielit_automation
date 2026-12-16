@@ -159,6 +159,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           completedFields: sameCandidate ? state.activeRun.completedFields || [] : [],
           uploadedFiles: sameCandidate ? state.activeRun.uploadedFiles || [] : [],
           errorResetCount: 0,
+          courseResetDone: false,
           done: false,
           completeUrl: msg.completeUrl || '',
         };
@@ -218,6 +219,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           state.activeRun.completedFields = [];
           state.activeRun.uploadedFiles = [];
           state.activeRun.errorResetCount = msg.isErrorRecovery ? resets + 1 : resets;
+          if (msg.isCourseReset) state.activeRun.courseResetDone = true;
           state.activeRun.done = false;
           await saveState(state);
           await chrome.tabs.update(state.portalTabId, { url: msg.url });

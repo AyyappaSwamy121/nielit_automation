@@ -6,8 +6,11 @@ import time
 from django.conf import settings
 from playwright.sync_api import sync_playwright, Error as BrowserError
 from .management.commands.portal import (
+    _courses_match,
+    _get_open_form_course_name,
     _match_select_option,
     _perform_with_postback,
+    _score_course_candidate,
     _set_window_bounds,
     calculate_split_geometry,
     fill_fields,
@@ -84,11 +87,15 @@ def _find_apply_online(page, prereqs):
     return None, None
 
 
-def _is_blank_form_ready(page, anchor_selector):
-    """Return True if the registration form anchor is already visible and inputs are blank."""
+def _is_blank_form_ready(page, anchor_selector, target_course=''):
+    """Return True if the registration form anchor is already visible, blank, and matches target_course."""
     fr, anchor = _find_visible_in_frames(page, [anchor_selector])
     if anchor is None:
         return False
+    if target_course:
+        open_course = _get_open_form_course_name(page)
+        if open_course and not _courses_match(open_course, target_course):
+            return False
     try:
         tag = anchor.evaluate('(e) => e.tagName.toLowerCase()')
         if tag == 'select':
@@ -128,14 +135,62 @@ def _is_filled_or_confirmation_page(page, anchor_selector):
     return False
 
 
-def _run_static_url_prerequisites(page, base_url, prereqs, timeout_ms=15000):
-    """Navigate static-URL DOM transitions (Apply Online -> Declaration/Course -> Form Anchor)."""
+def _find_dynamic_course_link(page, course_text):
+    """Find best-matching course link on allCourses.aspx across main page and official frames."""
+    if not course_text:
+        return None, None
+    frames = []
+    if hasattr(page, 'main_frame') and page.main_frame:
+        frames.append(page.main_frame)
+    for fr in getattr(page, 'frames', []):
+        if fr not in frames:
+            try:
+                url = fr.url or ''
+            except Exception:
+                url = ''
+            if (not url or official(url)) and 'ImportantNotification' not in url:
+                frames.append(fr)
+
+    best = (0, 0, None, None)
+    for fr in frames:
+        try:
+            anchors = fr.locator("a[href*='aboutcourse' i], a[href*='RulesForOnlineRegistration' i]")
+            count = anchors.count()
+        except Exception:
+            continue
+        for i in range(count):
+            el = anchors.nth(i)
+            try:
+                if not el.is_visible():
+                    continue
+                txt = (el.inner_text() or '').strip()
+            except Exception:
+                continue
+            if not txt or txt.casefold() == 'courses':
+                continue
+            sc = _score_course_candidate(txt, course_text)
+            if sc > best[0]:
+                best = (sc, best[0], fr, el)
+            elif sc > best[1]:
+                best = (best[0], sc, best[2], best[3])
+
+    best_score, runner_up, best_fr, best_el = best
+    if best_el is not None and (best_score >= 600 or (best_score >= 500 and best_score - runner_up >= 40)):
+        return best_fr, best_el
+    return None, None
+
+
+def _run_static_url_prerequisites(page, base_url, prereqs, timeout_ms=15000, target_course=''):
+    """Navigate static-URL DOM transitions (Apply Online -> Course -> Declaration -> Form Anchor)."""
     anchor_sel = prereqs.get('form_anchor_selector') or '#DdlAccState'
-    if _is_blank_form_ready(page, anchor_sel):
+    effective_course = str(target_course or prereqs.get('course_text') or 'AI Development Associate').strip()
+    if _is_blank_form_ready(page, anchor_sel, target_course=effective_course):
         return 'READY_ON_FORM', ''
 
     current_url = getattr(page, 'url', '') or ''
-    if not official(current_url) or _is_filled_or_confirmation_page(page, anchor_sel):
+    open_course = _get_open_form_course_name(page) if _find_visible_in_frames(page, [anchor_sel])[1] is not None else ''
+    course_mismatch = bool(open_course and effective_course and not _courses_match(open_course, effective_course))
+    if not official(current_url) or course_mismatch or _is_filled_or_confirmation_page(page, anchor_sel):
         page.goto(base_url, wait_until='domcontentloaded', timeout=45000)
 
     decl_selectors = list(prereqs.get('declaration_checkbox_selectors') or [
@@ -144,13 +199,17 @@ def _run_static_url_prerequisites(page, base_url, prereqs, timeout_ms=15000):
     agree_selectors = list(prereqs.get('agree_button_selectors') or [
         '#btnSave', "input[value*='I Agree' i]", "button:has-text('I Agree')"
     ])
-    course_selectors = list(prereqs.get('course_selectors') or [
-        "a:has-text('AI Development Associate')", "select#DDLRegForCourse", "select[name*='course' i]"
+    raw_course_selectors = list(prereqs.get('course_selectors') or [
+        "select#DDLRegForCourse", "select[name*='course' i]"
     ])
+    course_selectors = [
+        sel for sel in raw_course_selectors
+        if 'AI Development Associate' not in sel or _courses_match('AI Development Associate', effective_course)
+    ]
     proceed_selectors = list(prereqs.get('proceed_button_selectors') or [
         "input[value*='Proceed' i]", "button:has-text('Proceed')"
     ])
-    course_text = prereqs.get('course_text') or 'AI Development Associate'
+    course_text = effective_course
 
     deadline = time.monotonic() + max(timeout_ms / 1000.0, 5.0) * 2
     completed_steps = set()
@@ -191,7 +250,9 @@ def _run_static_url_prerequisites(page, base_url, prereqs, timeout_ms=15000):
 
         # Step: Course / Domain selection
         if 'course' not in completed_steps:
-            c_fr, c_el = _find_visible_in_frames(page, course_selectors)
+            c_fr, c_el = _find_dynamic_course_link(page, course_text)
+            if c_el is None:
+                c_fr, c_el = _find_visible_in_frames(page, course_selectors)
             if c_el is not None:
                 try:
                     c_el.wait_for(state='visible', timeout=timeout_ms)
@@ -420,8 +481,9 @@ class PersistentPortalWorker:
                     self.filled_fields_by_url = {}
                     self.uploaded_files = set()
 
+            target_course = data.get('course') or prereqs.get('course_text') or ''
             if action == 'PREPARE_AND_FILL':
-                state, msg = _run_static_url_prerequisites(page, base_url, prereqs)
+                state, msg = _run_static_url_prerequisites(page, base_url, prereqs, target_course=target_course)
                 with self._lock:
                     self.form_state = state
                     if msg:
@@ -436,11 +498,13 @@ class PersistentPortalWorker:
                         'pending': [],
                     }
             else:
-                # FILL_ONLY: check if we're already on form; if on landing/post-submit, try prerequisites.
+                # FILL_ONLY: check if we're already on form with right course; if not, run prerequisites.
                 anchor_sel = prereqs.get('form_anchor_selector') or '#DdlAccState'
                 _, anchor = _find_visible_in_frames(page, [anchor_sel])
-                if anchor is None:
-                    state, msg = _run_static_url_prerequisites(page, base_url, prereqs)
+                open_course = _get_open_form_course_name(page) if anchor is not None else ''
+                course_mismatch = bool(open_course and target_course and not _courses_match(open_course, target_course))
+                if anchor is None or course_mismatch:
+                    state, msg = _run_static_url_prerequisites(page, base_url, prereqs, target_course=target_course)
                     if state == 'AWAITING_PREREQUISITES':
                         with self._lock:
                             self.form_state = 'AWAITING_PREREQUISITES'

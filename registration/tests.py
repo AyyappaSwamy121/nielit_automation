@@ -2373,6 +2373,118 @@ class ChromeExtensionBridgeTests(TestCase):
             filler_src,
         )
 
+    def test_dynamic_course_selection_district_fuzzy_and_cross_course_centre(self):
+        from .management.commands.portal import (
+            _courses_match,
+            _match_select_option,
+            _score_course_candidate,
+        )
+
+        portal_courses = [
+            'Courses',
+            'O LEVEL (O)',
+            'Course on Computer Concepts (CCC)',
+            'Digital Village Project for CCC (DVP-CCC)',
+            'AI Development Associate (IT/2026/00141)',
+            'Artificial Intelligence Associate (IT/A0019)',
+            'Embedded & SoC Designer (EL/04921)',
+            'Full Stack Development Associate (IT/04172)',
+            'Internet of Things (IoT) Associate (EL/A0027)',
+        ]
+
+        def best_course(query):
+            ranked = sorted(
+                ((_score_course_candidate(c, query), c) for c in portal_courses if c != 'Courses'),
+                reverse=True,
+            )
+            return ranked[0][1]
+
+        self.assertEqual(best_course('Embedded and SoC Designer (VL201-2)'), 'Embedded & SoC Designer (EL/04921)')
+        self.assertEqual(best_course('AI Development Associate'), 'AI Development Associate (IT/2026/00141)')
+        self.assertEqual(best_course('AIDA'), 'AI Development Associate (IT/2026/00141)')
+        self.assertEqual(best_course('O Level'), 'O LEVEL (O)')
+        self.assertEqual(best_course('CCC'), 'Course on Computer Concepts (CCC)')
+        self.assertEqual(best_course('Full Stack Development Associate (IT/04172)'), 'Full Stack Development Associate (IT/04172)')
+
+        self.assertTrue(_courses_match('Embedded & SoC Designer', 'Embedded and SoC Designer (VL201-2)'))
+        self.assertFalse(_courses_match('AI Development Associate', 'Embedded and SoC Designer (VL201-2)'))
+
+        ap_districts = [
+            '--Select One--', 'Anantapur', 'Ananthapuramu', 'Chittoor', 'East Godavari',
+            'Guntur', 'Kadapa district', 'Kurnool', 'NTR', 'Sri Potti Sri Ramulu Nellore',
+            'Vishakhapatnam', 'Vizianagaram', 'Y.S.R.',
+        ]
+        self.assertEqual(_match_select_option(ap_districts, 'Visakhapatnam', field='district'), 'Vishakhapatnam')
+        self.assertEqual(_match_select_option(ap_districts, 'SPSR Nellore', field='district'), 'Sri Potti Sri Ramulu Nellore')
+        self.assertEqual(_match_select_option(ap_districts, 'Nellore', field='district'), 'Sri Potti Sri Ramulu Nellore')
+        self.assertEqual(_match_select_option(ap_districts, 'Kadapa', field='district'), 'Kadapa district')
+        self.assertEqual(_match_select_option(ap_districts, 'Anantapuramu', field='district'), 'Ananthapuramu')
+        self.assertEqual(_match_select_option(ap_districts, 'NTR', field='district'), 'NTR')
+        self.assertEqual(
+            _match_select_option(['--Select One--', 'Tiruvallur', 'Tiruppur'], 'Thiruvallur', field='district'),
+            'Tiruvallur',
+        )
+
+        # Cross-course accreditation code prefix difference still matches NIELIT CHENNAI
+        self.assertEqual(
+            _match_select_option(
+                ['--Select One--', 'EL/04921-9 - NIELIT CHENNAI, CHENNAI'],
+                'IT/2026/00141-9 – NIELIT CHENNAI',
+                field='centre',
+            ),
+            'EL/04921-9 - NIELIT CHENNAI, CHENNAI',
+        )
+
+    def test_course_mismatch_on_open_form_triggers_base_navigation(self):
+        ext_dir = settings.BASE_DIR / 'nielit_extension'
+        bg_src = (ext_dir / 'background.js').read_text(encoding='utf-8')
+        filler_src = (ext_dir / 'portal_filler.js').read_text(encoding='utf-8')
+
+        self.assertIn('findCourseLinkOnPage', filler_src)
+        self.assertIn('coursesMatch(openCourse, targetCourse)', filler_src)
+        self.assertIn('isCourseReset: true', filler_src)
+        self.assertIn('levenshteinSimilarity', filler_src)
+        self.assertIn('depPrevEl', filler_src)
+        self.assertIn('if (msg.isCourseReset) state.activeRun.courseResetDone = true', bg_src)
+
+        mock_page = MagicMock()
+        mock_page.main_frame = mock_page
+        mock_page.url = 'https://student.nielit.gov.in/CAND/NielitRegistration.aspx?ID=1369'
+        mock_page.frames = []
+        mock_page.inner_text.return_value = 'REGISTRATION APPLICATION FORM FOR COURSE – AI Development Associate'
+        navigated = {'done': False}
+
+        def _goto(*args, **kwargs):
+            navigated['done'] = True
+            mock_page.url = 'https://student.nielit.gov.in/'
+            mock_page.inner_text.return_value = 'NIELIT Home'
+
+        mock_page.goto.side_effect = _goto
+
+        anchor = MagicMock()
+        anchor.is_visible.return_value = True
+        anchor.evaluate.return_value = 'select'
+
+        def loc_factory(sel):
+            m = MagicMock()
+            if sel == '#DdlAccState' and not navigated['done']:
+                m.count.return_value = 1
+                m.nth.return_value = anchor
+            else:
+                m.count.return_value = 0
+            return m
+
+        mock_page.locator.side_effect = loc_factory
+        state, _ = _run_static_url_prerequisites(
+            mock_page,
+            'https://student.nielit.gov.in/',
+            {'form_anchor_selector': '#DdlAccState', 'course_text': 'AI Development Associate'},
+            timeout_ms=500,
+            target_course='Embedded and SoC Designer (VL201-2)',
+        )
+        mock_page.goto.assert_called_once_with('https://student.nielit.gov.in/', wait_until='domcontentloaded', timeout=45000)
+        self.assertEqual(state, 'AWAITING_PREREQUISITES')
+
 
 
 
