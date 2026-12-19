@@ -248,16 +248,21 @@ class PortalAutomationTests(TestCase):
         mock_p.chromium.launch.return_value = mock_browser
         mock_playwright.return_value.__enter__.return_value = mock_p
 
+        import os
         with TemporaryDirectory() as tmp:
             with override_settings(MEDIA_ROOT=tmp, DATA_DIR=settings.DATA_DIR):
-                applicant = self._create_applicant()
-                result = automate_single_candidate(
-                    applicant.pk,
-                    interactive=False,
-                    screen_width=1366,
-                    screen_height=768,
-                    wait_until_closed=False,
-                )
+                with patch.dict(
+                    os.environ,
+                    {'DISPLAY': ':99', 'PORTAL_DISPLAY_MODE': 'headed', 'PORTAL_HEADLESS': 'false'},
+                ):
+                    applicant = self._create_applicant()
+                    result = automate_single_candidate(
+                        applicant.pk,
+                        interactive=False,
+                        screen_width=1366,
+                        screen_height=768,
+                        wait_until_closed=False,
+                    )
                 self.assertEqual(result['status'], 'Filled')
                 launch_kwargs = mock_p.chromium.launch.call_args.kwargs
                 self.assertFalse(launch_kwargs['headless'])
