@@ -1,12 +1,41 @@
+# Environment & secrets
 .env
+.env.*
+!.env.example
 .venv/
+venv/
+
+# Local runtime data, caches, and logs
 local_data/
 media/
 media/portal_cache/
 staticfiles/
 logs/
+*.log
+nohup.out
+
+# Python & test caches
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# SQLite databases
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+
+# OS, editor & archive clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.zip
